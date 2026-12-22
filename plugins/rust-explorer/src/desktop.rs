@@ -225,9 +225,10 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
     let new = CreatePopupMenu();
     let choices = newfile::populate(new);
     menu::submenu(m, "\u{E710}", new_label(), new);
-    if sh::can_paste() { menu::item(m, 3, "\u{E77F}", paste_lbl, false); } else { menu::item_off(m, 3, "\u{E77F}", paste_lbl); }
+    // Nothing usable on the clipboard: omit the paste rows instead of leaving dead grey entries at the top.
+    if sh::can_paste() { menu::item(m, 3, "\u{E77F}", paste_lbl, false); }
     // Explorer's "Paste shortcut": a .lnk to each copied file or folder, right under Paste
-    if sh::can_paste_link() && !in_zip() { menu::item(m, 48, "\u{E71B}", paste_shortcut_label(), false); } else { menu::item_off(m, 48, "\u{E71B}", paste_shortcut_label()); }
+    if sh::can_paste_link() && !in_zip() { menu::item(m, 48, "\u{E71B}", paste_shortcut_label(), false); }
     if console_dir(&cur_dir()) {
         let term = CreatePopupMenu();
         menu::item(term, 17, "\u{E756}", t!("Открыть командную строку здесь", "Open cmd here", ja: "ここでコマンド プロンプトを開く", pt: "Abrir cmd aqui", zh: "在此处打开命令提示符", es: "Abrir cmd aquí", de: "Eingabeaufforderung hier öffnen", fr: "Ouvrir l’invite de commandes ici", tr: "cmd'yi burada aç", tw: "在此處開啟命令提示字元"), false);
@@ -289,7 +290,8 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         menu::item(view, 11, "\u{E80A}", t!("Выровнять значки", "Arrange icons", ja: "アイコンの整列", pt: "Alinhar ícones", zh: "排列图标", es: "Organizar íconos", de: "Symbole anordnen", fr: "Organiser les icônes", tr: "Simgeleri düzenle", tw: "排列圖示"), false);
         let lbl = if icons_hidden() { t!("Показать значки рабочего стола", "Show desktop icons", ja: "デスクトップ アイコンを表示", pt: "Mostrar ícones da área de trabalho", zh: "显示桌面图标", es: "Mostrar íconos del escritorio", de: "Desktopsymbole anzeigen", fr: "Afficher les icônes du bureau", tr: "Masaüstü simgelerini göster", tw: "顯示桌面圖示") } else { t!("Скрыть значки рабочего стола", "Hide desktop icons", ja: "デスクトップ アイコンを非表示", pt: "Ocultar ícones da área de trabalho", zh: "隐藏桌面图标", es: "Ocultar íconos del escritorio", de: "Desktopsymbole ausblenden", fr: "Masquer les icônes du bureau", tr: "Masaüstü simgelerini gizle", tw: "隱藏桌面圖示") };
         menu::item(view, 7, "\u{E7B3}", lbl, false);
-        menu::item(view, 45, "\u{E74D}", t!("Показать корзину", "Show Recycle Bin", ja: "ごみ箱を表示", pt: "Mostrar Lixeira", zh: "显示回收站", es: "Mostrar Papelera de reciclaje", de: "Papierkorb anzeigen", fr: "Afficher la Corbeille", tr: "Geri Dönüşüm Kutusu'nu göster", tw: "顯示資源回收筒", ko: "휴지통 표시"), !bin_hidden());
+        menu::item(view, 45, "\u{E74D}", t!("Показать корзину", "Show Recycle Bin", ja: "ごみ箱を表示", pt: "Mostrar Lixeira", zh: "显示回收站", es: "Mostrar Papelera de reciclaje", de: "Papierkorb anzeigen", fr: "Afficher la Corbeille", tr: "Geri Dönüşüm Kutusu'nu göster", tw: "顯示資源回收筒", ko: "휴지통 표시"), bin_shown());
+        menu::item(view, 49, "\u{E7F4}", t!("Показать системные значки", "Show system icons", ja: "システム アイコンを表示", pt: "Mostrar ícones do sistema", zh: "显示系统图标", es: "Mostrar iconos del sistema", de: "Systemsymbole anzeigen", fr: "Afficher les icônes système", tr: "Sistem simgelerini göster", tw: "顯示系統圖示", ko: "시스템 아이콘 표시"), !sysicons_hidden());
         menu::item(view, 44, "\u{E790}", t!("Стиль WinRust для меню значков", "Use WinRust theme for icon menus",
             ja: "アイコンのメニューに WinRust テーマを使う", pt: "Usar o tema WinRust nos menus dos ícones",
             zh: "图标右键菜单使用 WinRust 主题", tw: "圖示選單使用 WinRust 佈景主題"), desktop_menu_theme().exists());
@@ -299,6 +301,8 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         menu::item(m, 4, "\u{E72C}", t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理"), false);
         if disk.is_some() { menu::item(m, 6, "\u{EDA2}", t!("Занятое место (WinRust Disk)", "Disk usage (WinRust Disk)", ja: "ディスク使用量 (WinRust Disk)", pt: "Uso do disco (WinRust Disk)", zh: "磁盘占用（WinRust Disk）", es: "Uso del disco (WinRust Disk)", de: "Speicherbelegung (WinRust Disk)", fr: "Utilisation du disque (WinRust Disk)", tr: "Disk kullanımı (WinRust Disk)", tw: "磁碟使用量（WinRust Disk）"), false); }
         menu::item(m, 5, "\u{E946}", t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性", es: "Propiedades", de: "Eigenschaften", fr: "Propriétés", tr: "Özellikler", tw: "內容"), false);
+        menu::sep(m);
+        menu::item(m, 56, "\u{E710}", t!("新建收纳格", "New fence", ja: "フェンスを新規作成", pt: "Nova cerca", zh: "新建收纳格", es: "Nueva valla", de: "Neuer Fence", fr: "Nouvelle fence", tr: "Yeni çit", tw: "新建收納格", ko: "새 펜스"), false);
         menu::sep(m);
         menu::item(m, 35, "\u{E7F4}", t!("Параметры экрана", "Display settings", ja: "ディスプレイ設定", pt: "Configurações de exibição", zh: "显示设置", es: "Configuración de pantalla", de: "Anzeigeeinstellungen", fr: "Paramètres d’affichage", tr: "Ekran ayarları", tw: "顯示設定"), false);
         menu::item(m, 36, "\u{E771}", t!("Персонализация", "Personalize", ja: "個人用設定", pt: "Personalizar", zh: "个性化", es: "Personalizar", de: "Anpassen", fr: "Personnaliser", tr: "Kişiselleştir", tw: "個人化"), false);
@@ -319,7 +323,9 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
             }
             return;
         }
-        45 => flip_marker(&bin_hidden_marker()), // the reload below adds or removes the Recycle Bin row (#1073)
+        45 => flip_bin(), // the reload below adds or removes the Recycle Bin row; the registry follows Windows' dialog (#1073)
+        49 => flip_sysicons(), // the reload below adds or removes the system rows
+        56 => { fences::create(h, Some(at)); return; } // a new fence next to the pointer (fences.rs)
         50..=54 => return viewmode::pick(h, id as usize),
         44 => return flip_marker(&desktop_menu_theme()),
         16 => { SHOW_HIDDEN.fetch_xor(true, Relaxed); } // the reload below lists them

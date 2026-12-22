@@ -18,6 +18,7 @@ pub mod bar_displays;
 pub mod desktop;
 #[cfg(feature = "dwrite")]
 pub mod dwrite;
+pub mod deskicons;
 pub mod eco;
 pub mod fg;
 pub mod files;

@@ -70,6 +70,8 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             // like explorer's desktop: wallpaper apps look for a SHELLDLL_DefView under Progman
             CreateWindowExW(WS_EX_LAYERED, w("SHELLDLL_DefView").as_ptr(), ptr::null(), WS_CHILD, 0, 0, 0, 0, h, 0 as _, inst, ptr::null());
             watch_desktop(h as isize);
+            fences::start_hang_watchdog(h as isize); // dumps the process if the UI thread ever hangs
+            fences::load_and_show(h); // the saved fences appear with the desktop
             SetTimer(h, 7, 2000, None); // live wallpaper on / off (desk::check_live)
         } else {
             SetTimer(h, 11, 1500, None); // refresh_if_changed
@@ -435,7 +437,7 @@ pub(super) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
                 if showing_drives() { return 1; }
                 let idx = usize::try_from((*(lp as *const NMLVDISPINFOW)).item.iItem).ok();
                 let row = idx.and_then(|i| ST.with_borrow(|st| st.rows.get(i).map(|r| (r.hdr, r.dir, r.name.clone()))));
-                if row.as_ref().is_some_and(|(hdr, _, name)| *hdr || name == BIN) { return 1; } // a heading or the Recycle Bin cannot be renamed
+                if row.as_ref().is_some_and(|(hdr, _, name)| *hdr || is_special_row(name)) { return 1; } // a heading, a namespace row or the home folder cannot be renamed
                 let orig = row.as_ref().map(|r| r.2.clone());
                 EDITING.set(orig.clone().map(|name| (cur_dir(), name)));
                 let e = SendMessageW(list, LVM_GETEDITCONTROL, 0, 0) as HWND;

@@ -7,6 +7,9 @@ pub(super) static REMOTE_FG: AtomicBool = AtomicBool::new(false);
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize};
 
 const PROBE_TAG: usize = 0x5752_5442;
+mod keyfilter; // custom: tag our synthetic keys, accept external injected input
+pub(crate) use keyfilter::SYNTH_TAG;
+use keyfilter::own_synthetic;
 static TILE_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 static TILE_VK: AtomicU32 = AtomicU32::new(0);
 static WIN_DOWN: AtomicU8 = AtomicU8::new(0); // LWin 1, RWin 2, from every event the hook sees
@@ -65,6 +68,7 @@ fn send_synth(tx: Option<&std::sync::mpsc::SyncSender<SynthKey>>, blocked: bool,
 }
 
 fn queue_mask(tag: usize) -> bool {
+    let tag = if tag == 0 { SYNTH_TAG } else { tag };
     send_synth(SYNTH.get().and_then(Option::as_ref), SENDINPUT_BLOCKED.load(Relaxed), SynthKey::Mask { tag })
 }
 
@@ -239,7 +243,7 @@ fn switch_desktop(target: usize, with_win: bool) {
     if target == cur || target >= count { return }
     PREV_DESKTOP.store(cur, Relaxed);
     let key = if target > cur { VK_RIGHT } else { VK_LEFT };
-    let tap = |vk: u16, up: bool| key_input(vk, if up { KEYEVENTF_KEYUP } else { 0 }, 0);
+    let tap = |vk: u16, up: bool| key_input(vk, if up { KEYEVENTF_KEYUP } else { 0 }, SYNTH_TAG);
     for _ in 0..cur.abs_diff(target) {
         if with_win {
             let seq = [tap(VK_LWIN, false), tap(VK_CONTROL, false), tap(key, false), tap(key, true), tap(VK_CONTROL, true), tap(0xE8, false), tap(0xE8, true), tap(VK_LWIN, true)];
@@ -308,6 +312,11 @@ pub(crate) unsafe fn run_box() {
 pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n >= 0 {
         let k = &*(l as *const KBDLLHOOKSTRUCT);
+        // Ignore only this bar's own synthetic keys (all tagged at the source) and Unicode packet events. Injected
+        // keyboard input from a remote-desktop client, macro keyboard or accessibility tool is the user's input too.
+        if own_synthetic(k.vkCode, k.dwExtraInfo) {
+            return CallNextHookEx(null_mut(), n, w, l);
+        }
         let down0 = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
         // the settings window waits for the new screenshot hotkey
         if down0 && settings::record_key(k.vkCode) {
@@ -326,7 +335,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             island::keys(0);
         }
         // without explorer nobody handles the volume keys, and Surface's power + volume-up arrives as an injected Win+PrtSc
-        // (the injected events are skipped below, so these two are taken before that check)
+        // (handled before the shortcut table so it also works while a remote-desktop window is in front)
         if !EXPLORER_UP.load(Relaxed) {
             let vol = [(VK_VOLUME_UP, 0), (VK_VOLUME_DOWN, 1), (VK_VOLUME_MUTE, 2)].into_iter().find(|&(vk, _)| k.vkCode == vk as u32);
             if let Some((_, v)) = vol {
@@ -344,8 +353,8 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 return 1;
             }
         }
-        // A three-finger touchpad tap set to "Search" (the default) is injected by Windows as Win+Ctrl+Shift+F22. Our hook skips
-        // injected keys below, so it opened Windows' own search and shell flyout over the bar. With rust-search running, the tap
+        // A three-finger touchpad tap set to "Search" (the default) is injected by Windows as Win+Ctrl+Shift+F22. It needs
+        // its own translation here, or it opens Windows' own search and shell flyout over the bar. With rust-search running, the tap
         // opens our search card as Win+S does; the F22 is swallowed and an E8 stands in for it, so Win's release opens no Start.
         if k.vkCode == VK_F22 as u32 && k.flags & LLKHF_INJECTED != 0 {
             let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
@@ -363,10 +372,6 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
             }
         }
-        // Ignore our own SendInput capability probe so it never clears WIN_ALONE.
-        if k.vkCode == 0xE8 && k.dwExtraInfo == PROBE_TAG {
-            return CallNextHookEx(null_mut(), n, w, l);
-        }
         // 0xE8 means "Win was used"
         if k.vkCode == 0xE8 && down0 {
             WIN_ALONE.store(false, Relaxed);
@@ -378,7 +383,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if k.vkCode == b'L' as u32 && down0 {
                 WIN_ALONE.store(false, Relaxed); // Win+L release goes to the Secure Desktop
             }
-        } else if !matches!(k.vkCode as u16, VK_LWIN | VK_RWIN) && down0 && k.flags & LLKHF_INJECTED == 0 {
+        } else if !matches!(k.vkCode as u16, VK_LWIN | VK_RWIN) && down0 {
             // a lost release leaves Win held: typing G then opened the Game Bar (#308)
             let sys = (GetAsyncKeyState(VK_LWIN as i32) < 0) as u8 | ((GetAsyncKeyState(VK_RWIN as i32) < 0) as u8) << 1;
             let stuck = stuck_win(next_win, sys);
@@ -388,7 +393,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
             }
         }
-        if k.flags & LLKHF_INJECTED == 0 {
+        {
             if !down0 && WIN_HELD.load(Relaxed) == k.vkCode {
                 WIN_HELD.store(0, Relaxed); // also when Win was let go first
             }

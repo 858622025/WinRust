@@ -45,6 +45,9 @@ mod desk_thumbs; // desktop file thumbnails loaded in the background (#1109)
 mod desk_metrics; // icon / cell / label numbers for the desktop size presets (pure, tested without Windows)
 mod places;
 mod desktop;
+mod desk_sys; // the desktop's system rows (Recycle Bin, This PC, Network, Control Panel, user folder) and their Windows desktop-icon-settings linkage
+mod fences; // desktop fences (收纳格): resizable panels with sheets, folder mirrors, icon and list views
+mod runtime_guard; // custom diagnostics: crash breadcrumbs and a message pump that survives GetMessageW errors
 mod newfile; // "New" submenu: registry ShellNew file types with their icons, plus "New file type…"
 mod layouts; // desktop icon history, manual checkpoints and undo restore
 mod listing;
@@ -66,6 +69,7 @@ mod thumbq; // which picture is made next: the rows on screen first
 mod viewmode;
 use places::*;
 use desktop::*;
+use desk_sys::*;
 use listing::*;
 use actions::*;
 use undo::*;
@@ -340,6 +344,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             if style_changed { winrust_common::style::reload(); }
             if desk() {
                 desk_alpha::clear_label_cache();
+                fences::refresh_look(); // the fences take the new bar colour and opacity at once, not on the next tick
                 let list = ST.with_borrow(|st| st.list);
                 if !list.is_null() {
                     InvalidateRect(list, ptr::null(), 1);
@@ -669,6 +674,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 0
             }
             WM_DESKCHANGED => { SetTimer(h, 8, 300, None); 0 } // debounce
+            fences::WM_PROBE => { fences::PROBE_DONE.store(true, Relaxed); 0 } // the fence watchdog's hang probe
             WM_CLIPBOARDUPDATE => { PostMessageW(h, clipcue::WM_CLIPCUE, 0, 0); 0 }
             clipcue::WM_CLIPCUE => { clipcue::refresh(); 0 }
             WM_TIMER if wp == MOVE_TIMER => { finish_move(h); 0 }
@@ -701,13 +707,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 if set_desktop_spacing(list) { reload(h); }
                 desk::check_live(h, list);
                 follow_bin(list);
+                follow_sysicons(h); // the desktop icon checkboxes of Personalization -> Themes drive our rows
+                fences::refresh_look(); // the fences follow the bar's colour and opacity (re-read once a second)
                 0
             }
             // Alt+F4 on the desktop or its icon list (Windows passes it up to us) ends up here. Like Explorer's desktop it
             // offers to shut down; DefWindowProcW would destroy the desktop, wallpaper and icons included (#189)
             WM_CLOSE if desk() => { power::ask(); 0 }
             WM_CLOSE if defer_move_close() => 0,
-            WM_DESTROY => { GEN.fetch_add(1, Relaxed); cancel_dir_sizes(); if !desk() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_OVERLAPPEDWINDOW != 0 { save_place(h); } windows_sys::Win32::System::DataExchange::RemoveClipboardFormatListener(h); shellwin::revoke(); PostQuitMessage(0); 0 }
+            WM_DESTROY => { fences::trace("chrome WM_DESTROY (main window destroyed -> quit)"); GEN.fetch_add(1, Relaxed); cancel_dir_sizes(); if !desk() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_OVERLAPPEDWINDOW != 0 { save_place(h); } windows_sys::Win32::System::DataExchange::RemoveClipboardFormatListener(h); shellwin::revoke(); PostQuitMessage(0); 0 }
             _ => DefWindowProcW(h, m, wp, lp),
         }
     }
@@ -763,6 +771,7 @@ unsafe fn toggle_fullscreen(h: HWND) { unsafe {
 }}
 
 fn main() {
+    runtime_guard::install();
     if env::args().nth(1).as_deref() == Some("--settings") {
         return winrust_common::settings::open_and_wait(&env::args().nth(2).unwrap_or_default());
     }
@@ -857,7 +866,7 @@ fn main() {
             win
         };
         let mut msg = std::mem::zeroed();
-        while GetMessageW(&mut msg, 0 as _, 0, 0) > 0 {
+        while runtime_guard::next_message(&mut msg) {
             let list = ST.with_borrow(|st| st.list);
             // Before translating or dispatching to the focused child: the list, address/search
             // edit and navigation all share the close-tab shortcut, but owned dialogs have their own root
