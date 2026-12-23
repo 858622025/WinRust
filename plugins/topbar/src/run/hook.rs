@@ -183,13 +183,11 @@ unsafe fn kb_hook_event(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 if matches!(k.vkCode as u16, VK_LMENU | VK_RMENU | VK_MENU) && !down {
                     SWITCHING.store(false, Relaxed);
-                    // Swallow the real Alt release and send [0xE8, Alt-up] atomically off-hook so the real Alt-up
-                    // cannot outrun the mask and open the target app's menu bar.
-                    let queued = queue_release(k.vkCode as u16, k.vkCode as u16 == VK_RMENU);
+                    // Never swallow the real Alt release: synthetic key-up did not clear Windows' logical Alt state, so
+                    // other programs kept seeing Alt held and could treat later plain keys as Alt shortcuts. Drop the
+                    // off-hook mask as well and let the original release continue below to clear the real state.
+                    let _ = queue_release(k.vkCode as u16, k.vkCode as u16 == VK_RMENU);
                     PostMessageW(bar, ALT_UP, 0, 0);
-                    if queued {
-                        return 1;
-                    }
                 }
             }
             if k.vkCode == VK_LWIN as u32 || k.vkCode == VK_RWIN as u32 {
@@ -226,13 +224,12 @@ unsafe fn kb_hook_event(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     // it sees a key between down and up (so no Start), and the synthetic up still clears the Win key for
                     // everything else (our own hook skips it: injected). A Win+key chord never reaches here: the key down
                     // clears WIN_ALONE before the release.
+                    // Queue the mask for Windows' stock Start, but never swallow the real Win-up: synthetic key-up did
+                    // not clear Windows' logical Win state, leaving other programs seeing Win held after a lone tap.
+                    // Let the original release continue below; topbar still opens our Start once.
                     let queued = queue_release(k.vkCode as u16, true);
-                    if queued {
-                        note_suppress(true);
-                        PostMessageW(BAR.load(Relaxed) as HWND, WIN_START, 0, 0);
-                        return 1; // otherwise (UIPI/blocked, queue full, or worker unavailable) let the real release through without double Start
-                    }
-                    note_suppress(false);
+                    note_suppress(queued);
+                    PostMessageW(BAR.load(Relaxed) as HWND, WIN_START, 0, 0);
                 } else if CHORD_NEEDS_E8.swap(false, Relaxed) {
                     // If a chord's 0xE8 failed while a protected game had focus, try masked_release now that focus may have moved.
                     if queue_release(k.vkCode as u16, true) {
