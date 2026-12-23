@@ -346,6 +346,60 @@ fn as_session_user(cmdline: &str) -> bool {
     }
 }
 
+/// The Windows folder as Windows itself reports it: the environment of an elevated process comes from whoever
+/// started it, so `%SystemRoot%` / `%ProgramFiles%` cannot be trusted to name the system folders.
+fn windows_dir() -> String {
+    let mut buf = [0u16; 260];
+    let n = unsafe { windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() { return r"C:\Windows".into(); }
+    String::from_utf16_lossy(&buf[..n])
+}
+
+fn system32_dir() -> String {
+    let mut buf = [0u16; 260];
+    let n = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() { return format!(r"{}\System32", windows_dir()); }
+    String::from_utf16_lossy(&buf[..n])
+}
+
+pub fn program_files_dir() -> String {
+    use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath}};
+    let mut p: *mut u16 = std::ptr::null_mut();
+    if unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, std::ptr::null_mut(), &mut p) } != 0 || p.is_null() {
+        return r"C:\Program Files".into();
+    }
+    let n = unsafe { (0..).take_while(|&i| *p.add(i) != 0).count() };
+    let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) });
+    unsafe { CoTaskMemFree(p as *mut _) };
+    s
+}
+
+/// The full path of a Windows tool for a caller that may run elevated: CreateProcess searches the caller's own
+/// folder first, so a `reg.exe` dropped next to the installer or the bar would run instead of the real one.
+/// A name that already carries a path is left alone.
+pub fn system_program(prog: &str) -> String {
+    system_program_with(prog, windows_dir, system32_dir, program_files_dir)
+}
+
+/// The folders are passed in (and only asked for when a name needs them) so the rule can be tested without Windows.
+fn system_program_with(prog: &str, windows: impl FnOnce() -> String, system32: impl FnOnce() -> String, programs: impl FnOnce() -> String) -> String {
+    if prog.contains(['\\', '/', ':']) {
+        return prog.to_string();
+    }
+    let name = if Path::new(prog).extension().is_some() { prog.to_string() } else { format!("{prog}.exe") };
+    if name.eq_ignore_ascii_case("explorer.exe") {
+        // the shell itself sits in the Windows folder, not in System32
+        format!(r"{}\explorer.exe", windows())
+    } else if name.eq_ignore_ascii_case("powershell.exe") {
+        format!(r"{}\WindowsPowerShell\v1.0\powershell.exe", system32())
+    } else if name.eq_ignore_ascii_case("pwsh.exe") {
+        // PowerShell 7 has its own folder; there is no System32 copy
+        format!(r"{}\PowerShell\7\pwsh.exe", programs())
+    } else {
+        format!(r"{}\{name}", system32())
+    }
+}
+
 /// The shell's own "open" association: the last resort, and the normal way for `.msc` / `.bat`.
 fn shell_execute(target: &str) -> bool {
     shell_execute_args(target, "")
@@ -434,5 +488,20 @@ mod tests {
         let file = format!(r"C:\{}.txt", "x".repeat(33_000));
         let lines = file_command_lines(r"c:\app\app.exe", "", &[file, "second.txt".to_string()]);
         assert_eq!(lines.len(), 2, "each of the two goes on its own line");
+    }
+
+    #[test]
+    fn system_programs_resolve_to_windows_folders() {
+        let f = |prog: &str| super::system_program_with(prog, || r"C:\Windows".into(), || r"C:\Windows\System32".into(), || r"C:\Program Files".into());
+        assert_eq!(f("reg"), r"C:\Windows\System32\reg.exe");
+        assert_eq!(f("control.exe"), r"C:\Windows\System32\control.exe");
+        assert_eq!(f("explorer.exe"), r"C:\Windows\explorer.exe");
+        assert_eq!(f("powershell"), r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        assert_eq!(f("pwsh"), r"C:\Program Files\PowerShell\7\pwsh.exe");
+        // A path chosen by the caller is never rewritten.
+        for p in [r"C:\Tools\control.exe", r"sub\control.exe", "/usr/bin/control"] {
+            assert_eq!(f(p), p);
+        }
+        assert!(std::path::Path::new(&super::system_program("control.exe")).is_file());
     }
 }
