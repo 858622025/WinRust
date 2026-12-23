@@ -27,6 +27,19 @@ static PREV_DESKTOP: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 /// Records ownership of a key whose real down the hook swallowed. The first call for a physical press wins; repeats
 /// keep the existing record so their action fires only once.
+/// Temporary field diagnostics for the keyboard observation build: only active while `%APPDATA%\WinRust\key-trace.on`
+/// exists. Never changes routing; the release build can remove this after the keyboard state machine is settled.
+fn key_trace(line: &str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("APPDATA").is_some_and(|p| std::path::Path::new(&p).join("WinRust").join("key-trace.on").exists())) { return; }
+    if let Some(dir) = std::env::var_os("APPDATA") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(&dir).join("WinRust").join("key-trace.log")) {
+            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+            let _ = writeln!(f, "{ms} {line}");
+        }
+    }
+}
 fn claim_key(vk: u32) -> bool { CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).claim(vk) }
 fn release_claimed(vk: u32) -> bool { CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).release(vk) }
 fn has_claims() -> bool { !CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).is_empty() }
@@ -121,16 +134,24 @@ unsafe fn fg_blocks_synth(pid: u32) -> bool {
     }
 }
 
-/// Updates one modifier family from a real hook event. Generic VK_MENU/CONTROL/SHIFT covers both sides; a specific
-/// left/right key changes only its own bit so one Alt can be released while the other remains held.
-fn modifier_bits_after(seen: u8, vk: u32, down: bool) -> u8 {
-    let bit = match vk as u16 {
-        VK_MENU => 3, VK_LMENU => 1, VK_RMENU => 2,
-        VK_CONTROL => 3, VK_LCONTROL => 1, VK_RCONTROL => 2,
-        VK_SHIFT => 3, VK_LSHIFT => 1, VK_RSHIFT => 2,
-        _ => return seen,
-    };
-    if down { seen | bit } else { seen & !bit }
+/// Updates exactly one modifier family from a real hook event and leaves the other two untouched. Generic
+/// VK_MENU/CONTROL/SHIFT covers both sides; a specific left/right key changes only its own bit so one side can be
+/// released while the other remains held. (Updating all three families with the same bit made one Ctrl look like
+/// Alt+Ctrl+Shift and broke every matched shortcut with extra modifiers.)
+fn modifier_state_after(alt: u8, ctrl: u8, shift: u8, vk: u32, down: bool) -> (u8, u8, u8) {
+    let apply = |seen: u8, bit: u8| if down { seen | bit } else { seen & !bit };
+    match vk as u16 {
+        VK_MENU => (apply(alt, 3), ctrl, shift),
+        VK_LMENU => (apply(alt, 1), ctrl, shift),
+        VK_RMENU => (apply(alt, 2), ctrl, shift),
+        VK_CONTROL => (alt, apply(ctrl, 3), shift),
+        VK_LCONTROL => (alt, apply(ctrl, 1), shift),
+        VK_RCONTROL => (alt, apply(ctrl, 2), shift),
+        VK_SHIFT => (alt, ctrl, apply(shift, 3)),
+        VK_LSHIFT => (alt, ctrl, apply(shift, 1)),
+        VK_RSHIFT => (alt, ctrl, apply(shift, 2)),
+        _ => (alt, ctrl, shift),
+    }
 }
 
 fn should_probe_win(fullscreen: bool, blocked: bool, already_down: bool) -> bool {
@@ -351,24 +372,26 @@ pub(crate) unsafe fn run_box() {
 pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let result = unsafe { kb_hook_event(n, w, l) };
     clear_memory_when_neutral();
+    key_trace(&format!("  => result={result} post alt={} ctrl={} shift={} win={} claims={:?}", ALT_HELD.load(Relaxed), CTRL_HELD.load(Relaxed), SHIFT_HELD.load(Relaxed), WIN_DOWN.load(Relaxed), CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).occupied()));
     result
 }
 
 unsafe fn kb_hook_event(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n >= 0 {
         let k = &*(l as *const KBDLLHOOKSTRUCT);
+        key_trace(&format!("evt vk={:02X} w={:X} flags={:X} extra={:X} pre alt={} ctrl={} shift={} win={} claims={:?}", k.vkCode, w, k.flags, k.dwExtraInfo, ALT_HELD.load(Relaxed), CTRL_HELD.load(Relaxed), SHIFT_HELD.load(Relaxed), WIN_DOWN.load(Relaxed), CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).occupied()));
         // Ignore only this bar's own synthetic keys (all tagged at the source) and Unicode packet events. Injected
         // keyboard input from a remote-desktop client, macro keyboard or accessibility tool is the user's input too.
         if own_synthetic(k.vkCode, k.dwExtraInfo) {
             return CallNextHookEx(null_mut(), n, w, l);
         }
         let down0 = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
-        // Record real modifier transitions before any branch below can swallow or replace their release.
-        for held in [&ALT_HELD, &CTRL_HELD, &SHIFT_HELD] {
-            let seen = held.load(Relaxed);
-            let next = modifier_bits_after(seen, k.vkCode, down0);
-            if next != seen { held.store(next, Relaxed); }
-        }
+        // Record real modifier transitions before any branch below can swallow or replace their release. Each event
+        // updates only its own family (Alt, Ctrl, or Shift), never all three with the same bit.
+        let (alt, ctrl, shift) = modifier_state_after(ALT_HELD.load(Relaxed), CTRL_HELD.load(Relaxed), SHIFT_HELD.load(Relaxed), k.vkCode, down0);
+        ALT_HELD.store(alt, Relaxed);
+        CTRL_HELD.store(ctrl, Relaxed);
+        SHIFT_HELD.store(shift, Relaxed);
         // A real key-up belongs to the press that was swallowed, not to whichever key happened to be handled last.
         // Unclaimed releases fall through untouched. This also covers Alt when the switcher swallowed its release,
         // Win+L under UIPI and ordinary repeats.
@@ -501,7 +524,9 @@ unsafe fn kb_hook_event(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             // The tiling shortcut (default Win+Alt+T) runs the same action as the bar settings window. Only its matching
             // trigger key is claimed; unbound modifier combinations are never entered in this ledger or swallowed.
             if down0 && is(Action::BarTile) {
-                if claim_key(k.vkCode) {
+                let first = claim_key(k.vkCode);
+                key_trace(&format!("  tile matched cur={cur:#X} first={first}"));
+                if first {
                     eat_win();
                     PostMessageW(BAR.load(Relaxed) as HWND, TILE_WINDOWS, 0, 0);
                 }
@@ -872,18 +897,30 @@ fn matches_emoji_hook(table: &i18n::shortcuts::Table, cur: u32, vk: u32, explore
 
 #[cfg(test)]
 mod tests {
-    use super::{arm_suppress, forwards_win_space, index_in, is_remote_desktop_window, modifier_bits_after, should_probe_win, stuck_win, touchpad_search_tap, win_down_after};
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_MENU};
+    use super::{arm_suppress, forwards_win_space, index_in, is_remote_desktop_window, modifier_state_after, should_probe_win, stuck_win, touchpad_search_tap, win_down_after};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_LWIN, VK_RWIN, VK_MENU, VK_CONTROL, VK_SHIFT};
 
     #[test]
     fn tracked_modifiers_follow_real_releases_even_when_a_mask_is_injected() {
-        assert_eq!(modifier_bits_after(0, VK_LMENU as u32, true), 1);
-        assert_eq!(modifier_bits_after(1, VK_RMENU as u32, true), 3, "both Alt sides held");
-        assert_eq!(modifier_bits_after(3, VK_LMENU as u32, false), 2, "releasing left Alt keeps right Alt");
-        assert_eq!(modifier_bits_after(2, VK_RMENU as u32, false), 0, "the real release clears stale state internally");
-        assert_eq!(modifier_bits_after(3, VK_MENU as u32, false), 0, "a generic release clears both sides");
-        assert_eq!(modifier_bits_after(1, b'T' as u32, true), 1, "non-modifier keys never change modifier state");
-        assert_eq!(modifier_bits_after(0, VK_MENU as u32, true), 3);
+        let step = |state: (u8, u8, u8), vk: u16, down: bool| modifier_state_after(state.0, state.1, state.2, vk as u32, down);
+        assert_eq!(step((0, 0, 0), VK_LMENU, true), (1, 0, 0), "left Alt alone must not set Ctrl or Shift");
+        assert_eq!(step((0, 0, 0), VK_LCONTROL, true), (0, 1, 0), "left Ctrl alone must not set Alt or Shift");
+        assert_eq!(step((0, 0, 0), VK_LSHIFT, true), (0, 0, 1), "left Shift alone must not set Alt or Ctrl");
+        assert_eq!(step((0, 0, 0), VK_RMENU, true), (2, 0, 0));
+        assert_eq!(step((0, 0, 0), VK_RCONTROL, true), (0, 2, 0));
+        assert_eq!(step((0, 0, 0), VK_RSHIFT, true), (0, 0, 2));
+        assert_eq!(step((1, 0, 0), VK_RMENU, true), (3, 0, 0), "both Alt sides held");
+        assert_eq!(step((3, 0, 0), VK_LMENU, false), (2, 0, 0), "releasing left Alt keeps right Alt");
+        assert_eq!(step((2, 0, 0), VK_RMENU, false), (0, 0, 0), "the real release clears stale state internally");
+        assert_eq!(step((3, 0, 0), VK_MENU, false), (0, 0, 0), "a generic release clears both sides");
+        assert_eq!(step((0, 0, 0), VK_MENU, true), (3, 0, 0));
+        assert_eq!(step((0, 0, 0), VK_CONTROL, true), (0, 3, 0));
+        assert_eq!(step((0, 0, 0), VK_SHIFT, true), (0, 0, 3));
+        assert_eq!(step((1, 1, 1), VK_LCONTROL, false), (1, 0, 1), "releasing left Ctrl leaves Alt and Shift untouched");
+        assert_eq!(step((1, 0, 0), b'T' as u16, true), (1, 0, 0), "non-modifier keys never change modifier state");
+        // Physical Alt followed by T leaves Ctrl and Shift at zero, so Win+Alt+T cannot acquire extra modifiers.
+        let (a, c, s) = step(step(step((0, 0, 0), VK_LMENU, true), b'T' as u16, true), b'T' as u16, false);
+        assert_eq!((a, c, s), (1, 0, 0));
     }
 
     #[test]
