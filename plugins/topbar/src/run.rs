@@ -13,6 +13,12 @@ use keyfilter::own_synthetic;
 static TILE_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 static TILE_VK: AtomicU32 = AtomicU32::new(0);
 static WIN_DOWN: AtomicU8 = AtomicU8::new(0); // LWin 1, RWin 2, from every event the hook sees
+// Modifier state from the hook's own real down/up sequence (left bit 1, right bit 2). Shortcut matching must not use
+// GetAsyncKeyState here: after the bar masks a release with SendInput, that snapshot can keep reporting the modifier
+// as down even though its real key-up was already seen. A stale Win+Alt then made a plain T press look like Win+Alt+T.
+static ALT_HELD: AtomicU8 = AtomicU8::new(0);
+static CTRL_HELD: AtomicU8 = AtomicU8::new(0);
+static SHIFT_HELD: AtomicU8 = AtomicU8::new(0);
 static SWALLOWED_WIN: AtomicU8 = AtomicU8::new(0); // LWin 1, RWin 2 swallowed at key-down when SendInput was blocked
 static SWALLOWED_L: AtomicBool = AtomicBool::new(false);
 static CHORD_NEEDS_E8: AtomicBool = AtomicBool::new(false);
@@ -101,6 +107,18 @@ unsafe fn fg_blocks_synth(pid: u32) -> bool {
     } else {
         err == ERROR_ACCESS_DENIED
     }
+}
+
+/// Updates one modifier family from a real hook event. Generic VK_MENU/CONTROL/SHIFT covers both sides; a specific
+/// left/right key changes only its own bit so one Alt can be released while the other remains held.
+fn modifier_bits_after(seen: u8, vk: u32, down: bool) -> u8 {
+    let bit = match vk as u16 {
+        VK_MENU => 3, VK_LMENU => 1, VK_RMENU => 2,
+        VK_CONTROL => 3, VK_LCONTROL => 1, VK_RCONTROL => 2,
+        VK_SHIFT => 3, VK_LSHIFT => 1, VK_RSHIFT => 2,
+        _ => return seen,
+    };
+    if down { seen | bit } else { seen & !bit }
 }
 
 fn should_probe_win(fullscreen: bool, blocked: bool, already_down: bool) -> bool {
@@ -326,6 +344,12 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             return CallNextHookEx(null_mut(), n, w, l);
         }
         let down0 = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
+        // Record real modifier transitions before any branch below can swallow or replace their release.
+        for held in [&ALT_HELD, &CTRL_HELD, &SHIFT_HELD] {
+            let seen = held.load(Relaxed);
+            let next = modifier_bits_after(seen, k.vkCode, down0);
+            if next != seen { held.store(next, Relaxed); }
+        }
         // the settings window waits for the new screenshot hotkey
         if down0 && settings::record_key(k.vkCode) {
             WIN_ALONE.store(false, Relaxed); // Win+something: letting Win go must not open Start
@@ -424,9 +448,19 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
             // Win+Shift+S is our own region clipper (also under Explorer); without explorer nobody opens the screen
             // capture either: PrtSc (when Windows is set to snip with it; otherwise it copies the screen by itself) does it here
-            let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
+            let held = |vk: u16| match vk {
+                VK_MENU | VK_LMENU => ALT_HELD.load(Relaxed) != 0,
+                VK_RMENU => ALT_HELD.load(Relaxed) & 2 != 0,
+                VK_CONTROL | VK_LCONTROL => CTRL_HELD.load(Relaxed) != 0,
+                VK_RCONTROL => CTRL_HELD.load(Relaxed) & 2 != 0,
+                VK_SHIFT | VK_LSHIFT => SHIFT_HELD.load(Relaxed) != 0,
+                VK_RSHIFT => SHIFT_HELD.load(Relaxed) & 2 != 0,
+                VK_LWIN => WIN_DOWN.load(Relaxed) & 1 != 0,
+                VK_RWIN => WIN_DOWN.load(Relaxed) & 2 != 0,
+                _ => false,
+            };
             // Win counts as held also when it was swallowed (SendInput blocked): Windows then never saw it go down
-            let held_win = || held(VK_LWIN) || held(VK_RWIN) || WIN_DOWN.load(Relaxed) != 0;
+            let held_win = || WIN_DOWN.load(Relaxed) != 0;
             // Win+L while Win was swallowed: Windows never sees the chord, so lock here
             if k.vkCode == b'L' as u32 && down0 && SWALLOWED_WIN.load(Relaxed) != 0 && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
                 if !SWALLOWED_L.swap(true, Relaxed) {
@@ -438,7 +472,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 return 1;
             }
             // the shortcuts are the configurable ones (rust-shortcuts); only the lock-free cached table is read here
-            let cur = (if held(VK_MENU) || k.flags & LLKHF_ALTDOWN != 0 { sc::MOD_ALT } else { 0 })
+            let cur = (if held(VK_MENU) { sc::MOD_ALT } else { 0 })
                 | (if held(VK_CONTROL) { sc::MOD_CONTROL } else { 0 })
                 | (if held(VK_SHIFT) { sc::MOD_SHIFT } else { 0 })
                 | (if held_win() { sc::MOD_WIN } else { 0 });
@@ -812,8 +846,19 @@ fn matches_emoji_hook(table: &i18n::shortcuts::Table, cur: u32, vk: u32, explore
 
 #[cfg(test)]
 mod tests {
-    use super::{arm_suppress, forwards_win_space, index_in, is_remote_desktop_window, should_probe_win, stuck_win, touchpad_search_tap, win_down_after};
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RWIN};
+    use super::{arm_suppress, forwards_win_space, index_in, is_remote_desktop_window, modifier_bits_after, should_probe_win, stuck_win, touchpad_search_tap, win_down_after};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_MENU};
+
+    #[test]
+    fn tracked_modifiers_follow_real_releases_even_when_a_mask_is_injected() {
+        assert_eq!(modifier_bits_after(0, VK_LMENU as u32, true), 1);
+        assert_eq!(modifier_bits_after(1, VK_RMENU as u32, true), 3, "both Alt sides held");
+        assert_eq!(modifier_bits_after(3, VK_LMENU as u32, false), 2, "releasing left Alt keeps right Alt");
+        assert_eq!(modifier_bits_after(2, VK_RMENU as u32, false), 0, "the real release clears stale state internally");
+        assert_eq!(modifier_bits_after(3, VK_MENU as u32, false), 0, "a generic release clears both sides");
+        assert_eq!(modifier_bits_after(1, b'T' as u32, true), 1, "non-modifier keys never change modifier state");
+        assert_eq!(modifier_bits_after(0, VK_MENU as u32, true), 3);
+    }
 
     #[test]
     fn touchpad_search_tap_is_win_ctrl_shift_only() {
