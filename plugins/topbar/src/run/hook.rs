@@ -7,7 +7,14 @@ use super::hook_shortcuts::handle_shortcuts;
 use super::synth::{note_suppress, queue_mask, queue_release, remote_win, should_probe_win, stuck_win, win_down_after};
 
 /// Win key on its own opens our Start. Runs on its own thread so a busy bar can never stall the system keyboard.
+/// Wrapper: every path, including early swallowed-event returns, runs the neutral-state cleanup after the event.
 pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let result = unsafe { kb_hook_event(n, w, l) };
+    clear_memory_when_neutral();
+    result
+}
+
+unsafe fn kb_hook_event(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n >= 0 {
         let k = &*(l as *const KBDLLHOOKSTRUCT);
         let down0 = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
@@ -94,20 +101,17 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         if k.flags & LLKHF_INJECTED == 0 {
-            if !down0 && WIN_HELD.load(Relaxed) == k.vkCode {
-                WIN_HELD.store(0, Relaxed); // also when Win was let go first
-            }
-            // the release of a key swallowed at key-down (SendInput blocked) is swallowed too
-            if !down0 {
-                if k.vkCode == b'L' as u32 && SWALLOWED_L.swap(false, Relaxed) {
-                    return 1;
-                }
-                let swallowed_key = SWALLOWED_KEYS.with_borrow_mut(|keys| {
-                    keys.iter().position(|&vk| vk == k.vkCode).map(|i| keys.swap_remove(i)).is_some()
-                });
-                if swallowed_key {
-                    return 1;
-                }
+            // Record real modifier transitions before any branch below can swallow or replace their release. Each event
+            // updates only its own family (Alt, Ctrl, or Shift), never all three with the same bit.
+            let (alt, ctrl, shift) = modifier_state_after(ALT_HELD.load(Relaxed), CTRL_HELD.load(Relaxed), SHIFT_HELD.load(Relaxed), k.vkCode, down0);
+            ALT_HELD.store(alt, Relaxed);
+            CTRL_HELD.store(ctrl, Relaxed);
+            SHIFT_HELD.store(shift, Relaxed);
+            // A real key-up belongs to the press that was swallowed, not to whichever key happened to be handled last.
+            // Unclaimed releases fall through untouched. This also covers Alt when the switcher swallowed its release,
+            // Win+L under UIPI and ordinary repeats.
+            if !down0 && release_claimed(k.vkCode) {
+                return 1;
             }
             // Let remote desktop / VM clients handle Win, Win+<key>, and Alt+Tab themselves (#771). A lone Win the client does
             // not take opens our Start instead of Windows' own.
@@ -146,13 +150,15 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             // game often takes the focus straight back.
             if k.vkCode == VK_TAB as u32 && k.flags & LLKHF_ALTDOWN != 0 && GetAsyncKeyState(VK_CONTROL as i32) >= 0 {
                 if down {
+                    let _ = claim_key(k.vkCode); // repeats keep one entry but still advance the switcher
                     SWITCHING.store(true, Relaxed);
                     PostMessageW(bar, ALT_TAB, (GetAsyncKeyState(VK_SHIFT as i32) < 0) as usize, 0);
+                    return 1;
                 }
-                return 1;
             }
             if SWITCHING.load(Relaxed) {
                 if k.vkCode == VK_ESCAPE as u32 && down {
+                    let _ = claim_key(k.vkCode);
                     SWITCHING.store(false, Relaxed);
                     PostMessageW(bar, ALT_UP, 1, 0);
                     return 1;
@@ -160,6 +166,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 // the switcher owns these keys while open (they must not reach the app behind it, #92)
                 if matches!(k.vkCode as u16, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_DELETE | VK_RETURN) {
                     if down {
+                        let _ = claim_key(k.vkCode);
                         match k.vkCode as u16 {
                             VK_LEFT | VK_UP => { PostMessageW(bar, ALT_TAB, 1, 0); }
                             VK_RIGHT | VK_DOWN => { PostMessageW(bar, ALT_TAB, 0, 0); }
@@ -171,8 +178,8 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                                 queue_mask(0);
                             }
                         }
+                        return 1;
                     }
-                    return 1;
                 }
                 if matches!(k.vkCode as u16, VK_LMENU | VK_RMENU | VK_MENU) && !down {
                     SWITCHING.store(false, Relaxed);
@@ -236,11 +243,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             } else if down {
                 WIN_ALONE.store(false, Relaxed); // Win+something else: a shortcut, not a Start press
                 if SWALLOWED_WIN.load(Relaxed) != 0 && !sc::is_modifier_vk(k.vkCode) {
-                    SWALLOWED_KEYS.with_borrow_mut(|keys| {
-                        if !keys.contains(&k.vkCode) {
-                            keys.push(k.vkCode);
-                        }
-                    });
+                    let _ = claim_key(k.vkCode);
                     return 1; // prevent unhandled Win+key (e.g. Win+Tab, Win+G) from leaking a bare key into the game
                 }
             }

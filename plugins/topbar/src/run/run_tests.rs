@@ -1,8 +1,31 @@
 use super::desktops::{index_in, lock_pressed};
+use super::modifier_state_after;
 use super::hook_match::touchpad_search_tap;
 use super::synth::{arm_suppress, is_remote_desktop_window, remote_win, should_probe_win, stuck_win, win_down_after};
 use std::sync::atomic::AtomicBool;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RWIN};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT};
+
+#[test]
+fn modifier_state_updates_only_the_family_that_changed() {
+    let step = |state: (u8, u8, u8), vk: u16, down: bool| modifier_state_after(state.0, state.1, state.2, vk as u32, down);
+    assert_eq!(step((0, 0, 0), VK_LMENU, true), (1, 0, 0), "left Alt alone must not set Ctrl or Shift");
+    assert_eq!(step((0, 0, 0), VK_LCONTROL, true), (0, 1, 0), "left Ctrl alone must not set Alt or Shift");
+    assert_eq!(step((0, 0, 0), VK_LSHIFT, true), (0, 0, 1), "left Shift alone must not set Alt or Ctrl");
+    assert_eq!(step((0, 0, 0), VK_RMENU, true), (2, 0, 0));
+    assert_eq!(step((0, 0, 0), VK_RCONTROL, true), (0, 2, 0));
+    assert_eq!(step((0, 0, 0), VK_RSHIFT, true), (0, 0, 2));
+    assert_eq!(step((1, 0, 0), VK_RMENU, true), (3, 0, 0), "both Alt sides held");
+    assert_eq!(step((3, 0, 0), VK_LMENU, false), (2, 0, 0), "releasing left Alt keeps right Alt");
+    assert_eq!(step((2, 0, 0), VK_RMENU, false), (0, 0, 0));
+    assert_eq!(step((3, 0, 0), VK_MENU, false), (0, 0, 0), "a generic release clears both sides");
+    assert_eq!(step((0, 0, 0), VK_MENU, true), (3, 0, 0));
+    assert_eq!(step((0, 0, 0), VK_CONTROL, true), (0, 3, 0));
+    assert_eq!(step((0, 0, 0), VK_SHIFT, true), (0, 0, 3));
+    assert_eq!(step((1, 1, 1), VK_LCONTROL, false), (1, 0, 1), "releasing left Ctrl leaves Alt and Shift untouched");
+    assert_eq!(step((1, 0, 0), b'T' as u16, true), (1, 0, 0), "ordinary keys never change modifiers");
+    let (alt, ctrl, shift) = step(step(step((0, 0, 0), VK_LMENU, true), b'T' as u16, true), b'T' as u16, false);
+    assert_eq!((alt, ctrl, shift), (1, 0, 0), "Alt+T never acquires phantom Ctrl or Shift");
+}
 
 #[test]
 fn touchpad_search_tap_is_win_ctrl_shift_only() {
