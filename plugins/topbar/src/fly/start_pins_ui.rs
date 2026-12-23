@@ -417,7 +417,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
             let mut left = 12;
             if let Some(app) = apps.get(ai) {
                 if is_open_folder_child(app, &open_folder) {
-                    left += indent;
+                    left = list_row_left(left, indent, true);
                 } else {
                     let bucket = crate::start_index::bucket(&app.name);
                     if last_bucket.as_deref() != Some(bucket.as_str()) {
@@ -432,8 +432,14 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
             y += LIST_H;
         }
     } else {
-        for idx in 0..app_count {
-            nodes.push(StartNode::AppRow { idx, left: 12, top: y, right: w - 12, bottom: y + LIST_H, tile: false });
+        let apps = lock_apps();
+        let open_folder = lock_open_group().clone();
+        let indent = folder_indent();
+        let first = if query_empty { recent_count } else { 0 };
+        for idx in first..app_count {
+            let folder_child = query_empty && f.get(idx).and_then(|&ai| apps.get(ai)).is_some_and(|app| is_open_folder_child(app, &open_folder));
+            let left = list_row_left(12, indent, folder_child);
+            nodes.push(StartNode::AppRow { idx, left, top: y, right: w - 12, bottom: y + LIST_H, tile: false });
             y += LIST_H;
         }
     }
@@ -469,13 +475,32 @@ pub(super) fn clamp_start_scroll(w: i32) {
     SEL.set(SEL.get().min(total.saturating_sub(1)));
 }
 
+/// Left edge (logical px) of a non-macOS list row. Expanded folder children move right by the same half-icon step in
+/// both grouped and plain lists, so turning letter headings off never removes the visual hierarchy.
+fn list_row_left(base: i32, indent: i32, folder_child: bool) -> i32 {
+    base + if folder_child { indent.max(0) } else { 0 }
+}
+
+/// Starting entry for an arrow press. With nothing chosen yet, Down/Right selects the first item and Up/Left the last.
+/// SEL=0 is only a default-Enter slot, not a prior selection: treating it as one made the first Down jump to item 2.
+fn navigation_origin(chosen: bool, selected: usize, total: usize, wp: usize) -> usize {
+    if chosen {
+        selected.min(total - 1)
+    } else if matches!(wp as u16, VK_DOWN | VK_RIGHT) {
+        0
+    } else {
+        total - 1
+    }
+}
+
 pub(super) fn move_start_sel(w: i32, wp: usize) -> bool {
     let layout = start_layout(w);
     let total = layout.pin_count + layout.app_count;
     if total == 0 {
         return false;
     }
-    let cur = SEL.get().min(total - 1);
+    let was_chosen = CHOSEN.get();
+    let cur = navigation_origin(was_chosen, SEL.get(), total, wp);
     let in_pin = cur < layout.pin_count;
     let is_lr = wp == VK_LEFT as usize || wp == VK_RIGHT as usize;
     let in_recent = !in_pin && cur - layout.pin_count < layout.recent_count;
@@ -483,7 +508,9 @@ pub(super) fn move_start_sel(w: i32, wp: usize) -> bool {
     if is_lr && !horizontal_keys {
         return false;
     }
-    let next = if in_recent && is_lr {
+    let next = if !was_chosen {
+        cur
+    } else if in_recent && is_lr {
         recent_horizontal(cur, layout.pin_count, layout.recent_count, wp == VK_RIGHT as usize)
     } else if layout.recent_count > 0 && !is_lr {
         let rects = layout.nodes.iter().filter_map(|n| match *n {
@@ -548,6 +575,7 @@ pub(super) fn move_start_sel(w: i32, wp: usize) -> bool {
         }
     };
     SEL.set(next);
+    CHOSEN.set(true);
     let bounds = layout.nodes.iter().find_map(|n| match *n {
         StartNode::PinTile { idx, top, bottom, .. } if next < layout.pin_count && idx == next => Some((top, bottom)),
         StartNode::AppRow { idx, top, bottom, .. } if next >= layout.pin_count && idx == next - layout.pin_count => Some((top, bottom)),
@@ -1466,6 +1494,27 @@ mod recent_tiles_tests {
         let short = rail_geometry(560, &sections, 66, 120);
         assert!(short.iter().all(|r| r.top >= 66 && r.bottom <= 66 + 120), "even a minimum-height viewport keeps every letter visible");
         assert!(short.iter().all(|r| r.bottom > r.top));
+    }
+
+    #[test]
+    fn first_arrow_picks_an_end_and_only_a_prior_keyboard_choice_resumes_from_sel() {
+        assert_eq!(navigation_origin(false, 0, 5, VK_DOWN as usize), 0);
+        assert_eq!(navigation_origin(false, 0, 5, VK_RIGHT as usize), 0);
+        assert_eq!(navigation_origin(false, 0, 5, VK_UP as usize), 4);
+        assert_eq!(navigation_origin(false, 0, 5, VK_LEFT as usize), 4);
+        assert_eq!(navigation_origin(true, 2, 5, VK_DOWN as usize), 2);
+        assert_eq!(navigation_origin(true, 9, 5, VK_UP as usize), 4, "stale index is clamped after the list shrinks");
+    }
+
+    #[test]
+    fn plain_list_rows_keep_the_same_folder_child_indent_as_grouped_rows() {
+        let indent = 16;
+        let parent = list_row_left(12, indent, false);
+        let child = list_row_left(12, indent, true);
+        assert_eq!(parent, 12);
+        assert_eq!(child, 28);
+        assert_eq!(child - parent, indent, "expanded children retain the half-icon hierarchy without letter headings");
+        assert_eq!(list_row_left(12, -4, true), 12, "a negative indent can never push rows outside the panel");
     }
 
     #[test]

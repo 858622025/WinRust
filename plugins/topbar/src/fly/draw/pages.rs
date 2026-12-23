@@ -871,6 +871,9 @@ pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT
     let card = card();
     let px = icon_px();
     let over = OVER.get();
+    // SEL always holds an index (0 on open) as the default Enter target. Only an explicit keyboard choice may draw the
+    // selected/pressed treatment; the untouched first row must look normal and only pointer hover may glow it.
+    let chosen = CHOSEN.get();
     let hot = |a: Act| over == Some(a);
     let g = |a: Act, rc: RECT, from: u32, to: u32, rad: i32| glow(dc, rc.top * 4096 + rc.left + 1_000_000, hot(a), rc, from, to, rad);
     let q = QUERY.with_borrow(|q| q.clone());
@@ -969,7 +972,7 @@ pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT
                     }),
                     _ => 0.0,
                 };
-                let sel = *idx == SEL.get() && OPEN_PIN_GROUP.get().is_none();
+                let sel = chosen && *idx == SEL.get() && OPEN_PIN_GROUP.get().is_none();
                 let base = if sel { mix(pal().bg, pal().accent, 0.12) } else { pal().bg };
                 if pulse > 0.0 || sel {
                     BUSY.set(BUSY.get() || pulse > 0.0);
@@ -990,7 +993,7 @@ pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT
                     let age = now_ms().saturating_sub(j.1) as f32 / 1200.0;
                     if age < 1.0 && !j.0.is_empty() && app.path == wide(&j.0) { (1.0 - age) * (1.0 - age) } else { 0.0 }
                 });
-                let sel = (layout.pin_count + *idx) == SEL.get() && OPEN_PIN_GROUP.get().is_none();
+                let sel = chosen && (layout.pin_count + *idx) == SEL.get() && OPEN_PIN_GROUP.get().is_none();
                 let base = if sel { mix(pal().bg, pal().accent, 0.12) } else { pal().bg };
                 if pulse > 0.0 || sel {
                     BUSY.set(BUSY.get() || pulse > 0.0);
