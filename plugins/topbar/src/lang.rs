@@ -262,6 +262,46 @@ pub(crate) unsafe fn lang_menu(bar: HWND) {
     });
 }
 
+pub(super) const LANG_FALLBACK_TIMER: usize = 47;
+struct LangFallback { target: usize, before: isize, back: bool }
+static LANG_FALLBACK: Mutex<Option<LangFallback>> = Mutex::new(None);
+
+/// Routes a Win+Space/Shift+Space message from the keyboard hook. Values 0/1 are the existing immediate in-process
+/// translation (bar foreground or blocked real Win). Values 2/3 are armed only after a fully forwarded chord, as the
+/// delayed fallback if Windows itself did not switch the layout.
+pub(crate) unsafe fn hotkey_message(bar: HWND, wp: usize) {
+    if wp < 2 {
+        unsafe { next_lang(bar, wp == 1) };
+        return;
+    }
+    let target = unsafe { app_window() };
+    let tid = unsafe { GetWindowThreadProcessId(target, null_mut()) };
+    if tid == 0 || target.is_null() {
+        return;
+    }
+    // A repeated chord replaces the pending check and takes the layout after any earlier successful OS switch.
+    *LANG_FALLBACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(LangFallback { target: target as usize, before: unsafe { GetKeyboardLayout(tid) } as isize, back: wp == 3 });
+    unsafe { SetTimer(bar, LANG_FALLBACK_TIMER, 120, None) };
+}
+
+fn fallback_needed(foreground_matches: bool, target_alive: bool, before: isize, now: isize) -> bool {
+    foreground_matches && target_alive && before == now
+}
+
+pub(crate) unsafe fn fallback_tick(bar: HWND) {
+    unsafe { KillTimer(bar, LANG_FALLBACK_TIMER) };
+    let Some(p) = LANG_FALLBACK.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    // Only switch an unchanged foreground app/layout. If Windows acted on the original chord, or focus moved to another
+    // window while the chord was down, the fallback does nothing.
+    let target = p.target as HWND;
+    let tid = unsafe { GetWindowThreadProcessId(target, null_mut()) };
+    let now = if tid == 0 { p.before.wrapping_add(1) } else { (unsafe { GetKeyboardLayout(tid) }) as isize };
+    if !fallback_needed(unsafe { GetForegroundWindow() } == target, unsafe { IsWindow(target) } != 0, p.before, now) {
+        return;
+    }
+    unsafe { next_lang(bar, p.back) };
+}
+
 /// The window in front is one of the bar's own (Start, a flyout).
 pub(crate) unsafe fn own_foreground() -> bool {
     let mut pid = 0u32;
@@ -427,7 +467,15 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::{KlidHint, klid_hint, layout_short};
+    use super::{KlidHint, fallback_needed, klid_hint, layout_short};
+
+    #[test]
+    fn language_fallback_runs_only_for_the_same_live_window_with_an_unchanged_layout() {
+        assert!(fallback_needed(true, true, 0x0409, 0x0409), "Windows ignored the forwarded chord: bar switches it");
+        assert!(!fallback_needed(true, true, 0x0409, 0x0804), "Windows already switched it: never switch twice");
+        assert!(!fallback_needed(false, true, 0x0409, 0x0409), "focus moved while the chord was held");
+        assert!(!fallback_needed(true, false, 0x0409, 0x0409), "target window was destroyed");
+    }
 
     #[test]
     fn klid_hint_uses_layout_half_not_only_language() {

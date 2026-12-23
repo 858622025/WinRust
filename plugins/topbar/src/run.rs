@@ -107,6 +107,14 @@ fn should_probe_win(fullscreen: bool, blocked: bool, already_down: bool) -> bool
     !already_down && (fullscreen || blocked)
 }
 
+/// Win+Space must reach Windows and downstream hooks as the complete original chord whenever its Win-down did too.
+/// Swallowing only Space leaves observers seeing a lone Win (which looks like a Win tap or corrupts their modifier
+/// state). The only exception is a bar-owned foreground or a Win-down already swallowed under UIPI: there is no real
+/// chord left to forward, so the in-process language switch keeps working instead.
+fn forwards_win_space(own_foreground: bool, win_swallowed: bool) -> bool {
+    !own_foreground && !win_swallowed
+}
+
 fn arm_suppress(now: u64, sent: bool, fullscreen: bool) -> u64 {
     if !sent || fullscreen { now.saturating_add(1200) } else { 0 }
 }
@@ -524,10 +532,24 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                     return 1;
                 }
             }
-            // Win+Space / Win+Shift+Space: without explorer nobody switches the keyboard layout (Alt+Shift still works, the
-            // system handles that one itself). Our own Start in front: the system switcher's request never reaches the elevated
-            // bar (UIPI drops it), so it is done here too (#105).
+            // Win+Space / Win+Shift+Space. For another app's ordinary window, forward the real chord untouched: some
+            // environments without Explorer still let Windows switch the layout, and other hooks must see both Win and
+            // Space. If Windows did not handle it, the bar arms a short fallback and switches via the app's window.
+            // The bar's own foreground and a Win-down already swallowed under UIPI have no real chord to forward, so
+            // keep the original in-process translation for those (#105).
             if (!system_switcher() || own_foreground()) && k.vkCode == VK_SPACE as u32 && held_win() && !held(VK_CONTROL) && !held(VK_MENU) {
+                let own = own_foreground();
+                let swallowed_win = SWALLOWED_WIN.load(Relaxed) != 0;
+                if forwards_win_space(own, swallowed_win) {
+                    if down0 {
+                        WIN_ALONE.store(false, Relaxed); // the original Win-up belongs to this forwarded chord
+                    } else {
+                        // Check after Windows had its chance to act on the complete chord; only an unchanged layout is
+                        // handed to the fallback. 2 = next, 3 = previous, matching NEXT_LANG's low-bit back flag below.
+                        PostMessageW(BAR.load(Relaxed) as HWND, NEXT_LANG, 2 + held(VK_SHIFT) as usize, 0);
+                    }
+                    return CallNextHookEx(null_mut(), n, w, l);
+                }
                 if down0 {
                     suppress_start(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, NEXT_LANG, held(VK_SHIFT) as usize, 0);
@@ -790,7 +812,7 @@ fn matches_emoji_hook(table: &i18n::shortcuts::Table, cur: u32, vk: u32, explore
 
 #[cfg(test)]
 mod tests {
-    use super::{arm_suppress, index_in, is_remote_desktop_window, should_probe_win, stuck_win, touchpad_search_tap, win_down_after};
+    use super::{arm_suppress, forwards_win_space, index_in, is_remote_desktop_window, should_probe_win, stuck_win, touchpad_search_tap, win_down_after};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RWIN};
 
     #[test]
@@ -825,6 +847,14 @@ mod tests {
         assert!(!should_probe_win(true, true, true));
         assert!(should_probe_win(true, false, false));
         assert!(should_probe_win(false, true, false));
+    }
+
+    #[test]
+    fn win_space_is_forwarded_only_when_its_real_win_down_can_reach_windows() {
+        assert!(forwards_win_space(false, false), "normal app: preserve the full original chord for Windows and other hooks");
+        assert!(!forwards_win_space(true, false), "bar's own window uses its in-process input switch");
+        assert!(!forwards_win_space(false, true), "a Win-down swallowed under UIPI cannot be forwarded as a complete chord");
+        assert!(!forwards_win_space(true, true));
     }
 
     #[test]

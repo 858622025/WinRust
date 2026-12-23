@@ -142,6 +142,7 @@ pub(super) struct StartLayout {
     pub(super) horizontal_recent: bool,
     pub(super) app_count: usize,
     pub(super) all_grid: bool,
+    pub(super) grouped_grid: bool,
     pub(super) rail: Vec<StartRailItem>,
 }
 
@@ -210,12 +211,81 @@ fn recent_horizontal(cur: usize, first: usize, size: usize, right: bool) -> usiz
     if right { (cur + 1).min(first + size - 1) } else { cur.saturating_sub(1).max(first) }
 }
 
+/// Lays out the grouped six-column grid from `(filtered index, index bucket)` entries. A group always starts on a new
+/// row and gets its own heading; unused cells at the end of its last row stay blank rather than being filled by the next
+/// letter. The right rail width is reserved from every tile column.
+fn grouped_grid_nodes(w: i32, start_y: i32, entries: &[(usize, String)]) -> (Vec<StartNode>, Vec<(String, i32)>, i32) {
+    let cw = (w - 24 - RAIL_RESERVED) / GRID_COLS as i32;
+    let mut nodes = Vec::with_capacity(entries.len() + 8);
+    let mut sections = Vec::new();
+    let mut y = start_y;
+    let mut in_group = 0usize;
+    let mut current: Option<&str> = None;
+    for (idx, bucket) in entries {
+        if current != Some(bucket.as_str()) {
+            if in_group > 0 {
+                y += in_group.div_ceil(GRID_COLS) as i32 * GRID_H;
+                in_group = 0;
+            }
+            nodes.push(StartNode::LetterHeader { label: bucket.clone(), top: y, bottom: y + LETTER_H });
+            sections.push((bucket.clone(), y));
+            y += LETTER_H;
+            current = Some(bucket.as_str());
+        }
+        let (col, row) = ((in_group % GRID_COLS) as i32, (in_group / GRID_COLS) as i32);
+        nodes.push(StartNode::AppRow {
+            idx: *idx,
+            left: 12 + col * cw,
+            top: y + row * GRID_H,
+            right: 12 + (col + 1) * cw,
+            bottom: y + (row + 1) * GRID_H,
+            tile: true,
+        });
+        in_group += 1;
+    }
+    if in_group > 0 { y += in_group.div_ceil(GRID_COLS) as i32 * GRID_H; }
+    (nodes, sections, y)
+}
+
+/// Nearest tile in the requested direction, used by grouped grids where headers and short rows make arithmetic on the
+/// app index wrong. Selection ids are the same as in `move_start_sel`: pin index, or pin count + filtered app index.
+fn grid_neighbor(layout: &StartLayout, cur: usize, wp: usize) -> Option<usize> {
+    let tiles: Vec<(usize, i32, i32)> = layout.nodes.iter().filter_map(|n| match n {
+        StartNode::PinTile { idx, left, right, top, bottom } => Some((*idx, left + right, top + bottom)),
+        StartNode::AppRow { idx, left, right, top, bottom, tile: true } => Some((layout.pin_count + *idx, left + right, top + bottom)),
+        _ => None,
+    }).collect();
+    let &(_, cx, cy) = tiles.iter().find(|t| t.0 == cur)?;
+    let (mut best, mut best_dist): (Option<usize>, (i32, i32)) = (None, (i32::MAX, i32::MAX));
+    for &(id, x, y) in &tiles {
+        if id == cur { continue; }
+        let (dx, dy) = ((x - cx).abs(), (y - cy).abs());
+        let cand = match wp as u16 {
+            VK_LEFT if y == cy && x < cx => (dx, dy),
+            VK_RIGHT if y == cy && x > cx => (dx, dy),
+            VK_UP if y < cy => (dy, dx),
+            VK_DOWN if y > cy => (dy, dx),
+            _ => continue,
+        };
+        if best.is_none() || cand.0 < best_dist.0 || (cand.0 == best_dist.0 && cand.1 < best_dist.1) {
+            best = Some(id);
+            best_dist = cand;
+        }
+    }
+    best
+}
+
 /// Unified vertical layout for Start's single scrollable page in logical px relative to `list_y()`.
 pub(super) fn start_layout(w: i32) -> StartLayout {
     let prefs = crate::start_prefs::current();
     let query_empty = QUERY.with_borrow(|q| q.is_empty());
     let grid_all = all_grid();
     let grouped_list = query_empty && !grid_all && prefs.group_by_initial;
+    let grouped_grid = grid_all && prefs.group_by_initial;
+    // Grouping owns a fixed rail slot for the whole initial page, including Pinned and Recent above the All list, so
+    // the rail can never cover the last tile column. Typing a query and the ungrouped compact grid reclaim the width.
+    let reserve_rail = query_empty && prefs.group_by_initial;
+    let content_w = w - if reserve_rail { RAIL_RESERVED } else { 0 };
     let pin_count = visible_pin_count(query_empty);
     let f = filtered();
     let recent_count = SEG.get().n;
@@ -245,7 +315,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
             bottom: y + START_HEADER_H,
         });
         y += START_HEADER_H;
-        let cw = (w - 24) / GRID_COLS as i32;
+        let cw = (content_w - 24) / GRID_COLS as i32;
         for idx in 0..pin_count {
             let (c, row) = ((idx % GRID_COLS) as i32, (idx / GRID_COLS) as i32);
             nodes.push(StartNode::PinTile {
@@ -270,10 +340,10 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
         y += START_HEADER_H;
         for idx in 0..recent_count {
             let (left, right, height) = if horizontal_recent {
-                let (left, right) = recent_column(w, idx);
+                let (left, right) = recent_column(content_w, idx);
                 (left, right, RECENT_H)
             } else {
-                (12, w - 12, LIST_H)
+                (12, content_w - 12, LIST_H)
             };
             nodes.push(StartNode::AppRow { idx, left, top: y, right, bottom: y + height, tile: horizontal_recent });
             if !horizontal_recent {
@@ -308,7 +378,22 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
         y += START_HEADER_H;
     }
 
-    if grid_all {
+    if grouped_grid {
+        let apps = lock_apps();
+        let open_folder = lock_open_group().clone();
+        let mut current = String::new();
+        let mut entries = Vec::with_capacity(app_count.saturating_sub(recent_count));
+        for (idx, &ai) in f.iter().enumerate().skip(recent_count) {
+            let Some(app) = apps.get(ai) else { continue };
+            if !is_open_folder_child(app, &open_folder) { current = crate::start_index::bucket(&app.name); }
+            if current.is_empty() { current = "#".to_string(); }
+            entries.push((idx, current.clone()));
+        }
+        let (mut grid_nodes, mut grid_sections, end_y) = grouped_grid_nodes(w, y, &entries);
+        nodes.append(&mut grid_nodes);
+        sections.append(&mut grid_sections);
+        y = end_y;
+    } else if grid_all {
         let cw = (w - 24) / GRID_COLS as i32;
         for idx in recent_count..app_count {
             let i = idx - recent_count;
@@ -343,7 +428,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
                     }
                 }
             }
-            nodes.push(StartNode::AppRow { idx, left, top: y, right: w - 12 - RAIL_RESERVED, bottom: y + LIST_H, tile: false });
+            nodes.push(StartNode::AppRow { idx, left, top: y, right: content_w - 12, bottom: y + LIST_H, tile: false });
             y += LIST_H;
         }
     } else {
@@ -353,8 +438,8 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
         }
     }
 
-    let rail = if grouped_list { rail_geometry(w, &sections, list_y(), start_vp_h()) } else { Vec::new() };
-    StartLayout { nodes, filtered: f, content_h: y, pin_count, recent_count, horizontal_recent, app_count, all_grid: grid_all, rail }
+    let rail = if reserve_rail { rail_geometry(w, &sections, list_y(), start_vp_h()) } else { Vec::new() };
+    StartLayout { nodes, filtered: f, content_h: y, pin_count, recent_count, horizontal_recent, app_count, all_grid: grid_all, grouped_grid, rail }
 }
 
 pub(super) fn start_node_rect(left: i32, top: i32, right: i32, bottom: i32, scroll_y: i32) -> RECT {
@@ -435,7 +520,9 @@ pub(super) fn move_start_sel(w: i32, wp: usize) -> bool {
         }
     } else {
         let ai = cur - layout.pin_count;
-        if layout.all_grid {
+        if layout.all_grid && layout.grouped_grid {
+            grid_neighbor(&layout, cur, wp).unwrap_or(cur)
+        } else if layout.all_grid {
             match wp as u16 {
                 VK_LEFT => cur.saturating_sub(1),
                 VK_RIGHT => (cur + 1).min(total - 1),
@@ -1379,6 +1466,58 @@ mod recent_tiles_tests {
         let short = rail_geometry(560, &sections, 66, 120);
         assert!(short.iter().all(|r| r.top >= 66 && r.bottom <= 66 + 120), "even a minimum-height viewport keeps every letter visible");
         assert!(short.iter().all(|r| r.bottom > r.top));
+    }
+
+    #[test]
+    fn grouped_grid_starts_each_bucket_on_a_new_row_and_reserves_the_rail() {
+        let mut entries: Vec<(usize, String)> = vec![(0, "#".to_string()), (1, "#".to_string())];
+        entries.extend((2..=9).map(|i| (i, "A".to_string())));
+        entries.push((10, "B".to_string()));
+        let (nodes, sections, end_y) = grouped_grid_nodes(560, 0, &entries);
+        assert_eq!(end_y, 400);
+        assert_eq!(sections, vec![("#".to_string(), 0), ("A".to_string(), 106), ("B".to_string(), 294)]);
+        let headers: Vec<(String, i32, i32)> = nodes.iter().filter_map(|n| match n {
+            StartNode::LetterHeader { label, top, bottom } => Some((label.clone(), *top, *bottom)), _ => None,
+        }).collect();
+        assert_eq!(headers, vec![("#".to_string(), 0, 24), ("A".to_string(), 106, 130), ("B".to_string(), 294, 318)]);
+        let tiles: Vec<(usize, i32, i32, i32, i32)> = nodes.iter().filter_map(|n| match *n {
+            StartNode::AppRow { idx, left, top, right, bottom, tile: true } => Some((idx, left, top, right, bottom)), _ => None,
+        }).collect();
+        assert_eq!(tiles.len(), entries.len());
+        assert_eq!(tiles[0], (0, 12, 24, 97, 106));
+        assert_eq!(tiles[1], (1, 97, 24, 182, 106));
+        assert_eq!(tiles[2], (2, 12, 130, 97, 212), "A starts at the first column under its own heading");
+        assert_eq!(tiles[7], (7, 437, 130, 522, 212), "six tiles in the first A row");
+        assert_eq!(tiles[8], (8, 12, 212, 97, 294), "the seventh A tile wraps to a fresh row");
+        assert_eq!(tiles[9], (9, 97, 212, 182, 294));
+        assert_eq!(tiles[10], (10, 12, 318, 97, 400), "B starts a new row instead of filling A's trailing four blanks");
+        let rail_left = 560 - 12 - RAIL_W;
+        assert!(tiles.iter().all(|t| t.1 >= 12 && t.3 <= rail_left - 4), "tiles never sit under the fixed rail");
+        let empty: Vec<(usize, String)> = Vec::new();
+        let (empty_nodes, empty_sections, empty_y) = grouped_grid_nodes(560, 77, &empty);
+        assert!(empty_nodes.is_empty() && empty_sections.is_empty() && empty_y == 77);
+    }
+
+    #[test]
+    fn grouped_grid_arrow_keys_respect_headers_and_short_rows() {
+        let entries: Vec<(usize, String)> = (0usize..=10).map(|i| (i, if i < 2 { "#" } else if i == 10 { "B" } else { "A" }.to_string())).collect();
+        let (nodes, _, content_h) = grouped_grid_nodes(560, 0, &entries);
+        let layout = StartLayout { nodes, filtered: (0..11).collect(), content_h, pin_count: 0, recent_count: 0, horizontal_recent: false, app_count: 11, all_grid: true, grouped_grid: true, rail: Vec::new() };
+        let left = VK_LEFT as usize;
+        let right = VK_RIGHT as usize;
+        let up = VK_UP as usize;
+        let down = VK_DOWN as usize;
+        assert_eq!(grid_neighbor(&layout, 7, right), None, "right at the end of a short group does not fall into the next group's first tile");
+        assert_eq!(grid_neighbor(&layout, 8, left), None);
+        assert_eq!(grid_neighbor(&layout, 1, right), None, "a short # row does not wrap onto the A heading's tile");
+        assert_eq!(grid_neighbor(&layout, 8, right), Some(9));
+        assert_eq!(grid_neighbor(&layout, 9, left), Some(8));
+        assert_eq!(grid_neighbor(&layout, 8, up), Some(2), "same column in the previous visual row");
+        assert_eq!(grid_neighbor(&layout, 2, down), Some(8));
+        assert_eq!(grid_neighbor(&layout, 9, down), Some(10), "down reaches a single-tile group below");
+        assert_eq!(grid_neighbor(&layout, 10, up), Some(8), "up prefers the closest column in the preceding row");
+        assert_eq!(grid_neighbor(&layout, 0, up), None);
+        assert_eq!(grid_neighbor(&layout, 10, down), None);
     }
 
     #[test]

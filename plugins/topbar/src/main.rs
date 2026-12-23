@@ -1046,6 +1046,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER if wp == 44 => edge_watch(hwnd),
         WM_TIMER if wp == 45 => drop_target::bring_rest(hwnd), // a drag rested on an app button: its first window comes forward
         WM_TIMER if wp == 46 => drop_target::drag_tick(), // a drag is over the bar: its picture stays above the bar, the cancel is polled
+        WM_TIMER if wp == lang::LANG_FALLBACK_TIMER => lang::fallback_tick(hwnd), // a forwarded Win+Space was ignored by Windows: use the no-Explorer fallback
         EXPLORER_GONE => explorer_gone(hwnd),
         CLOSE_HOST => if wp == 0 { release_host(hwnd); } else { restore_host(); },
         WM_TIMER if wp == HOST_TIMER => host_back(hwnd),
@@ -1109,7 +1110,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WIN_EMOJI => emoji::show(),
         0x031D => hist::on_update(hwnd), // WM_CLIPBOARDUPDATE
         hist::READ => hist::read_done(),
-        NEXT_LANG => next_lang(hwnd, wp == 1),
+        NEXT_LANG => lang::hotkey_message(hwnd, wp),
         TILE_WINDOWS => tile_windows(),
         ALT_UP if wp == 2 => alt_close(SW.with_borrow(|(_, i)| *i)),
         ALT_UP => alt_done(wp == 1),

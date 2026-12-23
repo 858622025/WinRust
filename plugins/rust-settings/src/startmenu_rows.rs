@@ -1,16 +1,13 @@
-//! Start menu card on Personalization. The switches read the shared per-user preferences live; topbar is notified
-//! after each write so an open Start menu updates immediately.
+//! Start menu card on Personalization. Layout (list/grid) and first-letter grouping are independent switches; both
+//! read the shared per-user preferences live and notify topbar after each write so an open Start menu updates at once.
 
 use super::*;
 use winrust_common::startmenu::{self, StartLayout};
 
 pub(super) fn list_on() -> Option<bool> { Some(startmenu::load().layout == StartLayout::List) }
 
-/// Grouping only affects the list layout. In grid mode the switch is shown disabled while its saved choice is kept.
-pub(super) fn group_on() -> Option<bool> {
-    let p = startmenu::load();
-    (p.layout == StartLayout::List).then_some(p.group_by_initial)
-}
+/// Grouping is independent of layout: in a grid it adds letter headings and starts each group on a new tile row.
+pub(super) fn group_on() -> Option<bool> { Some(startmenu::load().group_by_initial) }
 
 pub(super) fn rows() -> Vec<Row> {
     vec![
@@ -24,9 +21,7 @@ pub(super) fn toggle(op: Op, hwnd: HWND) {
     let mut p = startmenu::load();
     match op {
         Op::StartList => p.toggle_list(),
-        // A disabled switch in grid mode must not silently change the value saved for the next list view.
-        Op::StartGroups if p.layout == StartLayout::List => p.toggle_group(),
-        Op::StartGroups => return,
+        Op::StartGroups => p.toggle_group(),
         _ => return,
     }
     let saved = startmenu::save(p);
@@ -44,9 +39,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn switch_value_types_match_the_shared_preference_fields() {
-        let p = winrust_common::startmenu::StartPrefs::default();
+    fn grouping_toggles_in_grid_without_changing_layout() {
+        let mut p = winrust_common::startmenu::StartPrefs { layout: StartLayout::Grid, group_by_initial: true };
+        p.toggle_group();
+        assert!(!p.group_by_initial);
+        assert_eq!(p.layout, StartLayout::Grid);
+        p.toggle_group();
         assert!(p.group_by_initial);
+        assert_eq!(p.layout, StartLayout::Grid);
+        p.toggle_list();
         assert_eq!(p.layout, StartLayout::List);
+        assert!(p.group_by_initial, "switching layout preserves the saved grouping choice");
     }
 }
