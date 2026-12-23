@@ -742,13 +742,11 @@ unsafe fn kb_hook_event(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 if matches!(k.vkCode as u16, VK_LMENU | VK_RMENU | VK_MENU) && !down {
                     SWITCHING.store(false, Relaxed);
-                    // Swallow the real Alt release and send [0xE8, Alt-up] atomically off-hook so the real Alt-up
-                    // cannot outrun the mask and open the target app's menu bar.
-                    let queued = queue_release(k.vkCode as u16, k.vkCode as u16 == VK_RMENU);
+                    // Never swallow the real Alt release: synthetic key-up did not clear Windows' logical Alt state, so
+                    // other programs kept seeing Alt held and could treat later plain keys as Alt shortcuts. Drop the
+                    // off-hook mask as well and let the original release continue below to clear the real state.
+                    let _ = queue_release(k.vkCode as u16, k.vkCode as u16 == VK_RMENU);
                     PostMessageW(bar, ALT_UP, 0, 0);
-                    if queued {
-                        return 1;
-                    }
                 }
             }
             if k.vkCode == VK_LWIN as u32 || k.vkCode == VK_RWIN as u32 {
