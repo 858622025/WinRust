@@ -117,6 +117,14 @@ pub(super) fn default_group_name() -> &'static str {
     )
 }
 
+/// Fixed viewport rail on the right of a grouped All list. `anchor` is the section header's content coordinate (the
+/// same logical units as StartNode tops and SCROLL_Y); `top/bottom/left/right` are its fixed viewport rectangle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StartRailItem { pub label: String, pub anchor: i32, pub top: i32, pub left: i32, pub right: i32, pub bottom: i32 }
+pub(super) const RAIL_W: i32 = 22;
+pub(super) const RAIL_RESERVED: i32 = 26;
+const RAIL_ITEM_MAX: i32 = 22;
+
 #[derive(Clone)]
 pub(super) enum StartNode {
     SectionHeader { text: &'static str, top: i32, bottom: i32 },
@@ -134,6 +142,7 @@ pub(super) struct StartLayout {
     pub(super) horizontal_recent: bool,
     pub(super) app_count: usize,
     pub(super) all_grid: bool,
+    pub(super) rail: Vec<StartRailItem>,
 }
 
 pub(super) fn start_vp_bottom() -> i32 {
@@ -149,7 +158,7 @@ pub(super) fn max_scroll_y(content_h: i32) -> i32 {
 }
 
 pub(super) fn all_grid() -> bool {
-    crate::opt(crate::Opt::StartGrid) != 0 && QUERY.with_borrow(|q| q.is_empty())
+    crate::start_prefs::current().layout == winrust_common::startmenu::StartLayout::Grid && QUERY.with_borrow(|q| q.is_empty())
 }
 
 fn visible_pin_count(query_empty: bool) -> usize {
@@ -162,11 +171,31 @@ fn folder_indent() -> i32 {
     (crate::app_icon::logical(i18n::style::bar_size(), i18n::style::icon_size(), crate::opt(crate::Opt::AppIconPx)) / 2).max(1)
 }
 
-pub(super) fn letter_bucket(name: &str) -> String {
-    match name.trim_start().chars().next() {
-        Some(c) if c.is_alphabetic() => c.to_uppercase().to_string(),
-        _ => "#".to_string(),
-    }
+/// Pure navigation geometry shared by painting and hit-testing. Items are viewport-fixed and centred vertically;
+/// when there are many locale letters their row height shrinks just enough to keep the whole rail on screen.
+pub(super) fn rail_geometry(w: i32, sections: &[(String, i32)], vp_top: i32, vp_h: i32) -> Vec<StartRailItem> {
+    let n = sections.len() as i32;
+    if n < 2 || vp_h <= 0 { return Vec::new(); }
+    let item_h = (vp_h / n).clamp(1, RAIL_ITEM_MAX);
+    let total = item_h * n;
+    let top = vp_top + (vp_h - total) / 2;
+    let right = w - 12;
+    sections.iter().enumerate().map(|(i, (label, anchor))| StartRailItem {
+        label: label.clone(), anchor: *anchor, top: top + i as i32 * item_h, left: right - RAIL_W, right, bottom: top + (i as i32 + 1) * item_h,
+    }).collect()
+}
+
+/// The rail item active at a logical scroll offset. At the very bottom the last section is active even when there is
+/// not enough trailing content to bring its heading to the top edge.
+pub(super) fn active_rail(rail: &[StartRailItem], scroll: i32, max_scroll: i32) -> Option<usize> {
+    if rail.is_empty() { return None; }
+    if max_scroll > 0 && scroll >= max_scroll { return Some(rail.len() - 1); }
+    Some(rail.iter().rposition(|s| s.anchor <= scroll + 2).unwrap_or(0))
+}
+
+pub(super) fn rail_jump_target(rail: &[StartRailItem], idx: usize, max_scroll: i32) -> Option<i32> {
+    let section = rail.get(idx)?;
+    Some((section.anchor - 2).clamp(0, max_scroll.max(0)))
 }
 
 // Keep the six columns aligned with Pinned and the optional All grid, even for one shortcut.
@@ -183,14 +212,17 @@ fn recent_horizontal(cur: usize, first: usize, size: usize, right: bool) -> usiz
 
 /// Unified vertical layout for Start's single scrollable page in logical px relative to `list_y()`.
 pub(super) fn start_layout(w: i32) -> StartLayout {
+    let prefs = crate::start_prefs::current();
     let query_empty = QUERY.with_borrow(|q| q.is_empty());
     let grid_all = all_grid();
+    let grouped_list = query_empty && !grid_all && prefs.group_by_initial;
     let pin_count = visible_pin_count(query_empty);
     let f = filtered();
     let recent_count = SEG.get().n;
     let horizontal_recent = crate::start_recent_layout() == crate::StartRecentLayout::Horizontal;
     let app_count = f.len();
     let mut nodes = Vec::with_capacity(pin_count + app_count + 32);
+    let mut sections: Vec<(String, i32)> = Vec::new();
     let mut y = 0;
 
     if query_empty && pin_count > 0 {
@@ -291,7 +323,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
             });
         }
         y += (app_count - recent_count).div_ceil(GRID_COLS) as i32 * GRID_H;
-    } else if query_empty {
+    } else if grouped_list {
         let apps = lock_apps();
         let open_folder = lock_open_group().clone();
         let indent = folder_indent();
@@ -302,15 +334,16 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
                 if is_open_folder_child(app, &open_folder) {
                     left += indent;
                 } else {
-                    let bucket = letter_bucket(&app.name);
+                    let bucket = crate::start_index::bucket(&app.name);
                     if last_bucket.as_deref() != Some(bucket.as_str()) {
                         nodes.push(StartNode::LetterHeader { label: bucket.clone(), top: y, bottom: y + LETTER_H });
+                        sections.push((bucket.clone(), y));
                         y += LETTER_H;
                         last_bucket = Some(bucket);
                     }
                 }
             }
-            nodes.push(StartNode::AppRow { idx, left, top: y, right: w - 12, bottom: y + LIST_H, tile: false });
+            nodes.push(StartNode::AppRow { idx, left, top: y, right: w - 12 - RAIL_RESERVED, bottom: y + LIST_H, tile: false });
             y += LIST_H;
         }
     } else {
@@ -320,7 +353,8 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
         }
     }
 
-    StartLayout { nodes, filtered: f, content_h: y, pin_count, recent_count, horizontal_recent, app_count, all_grid: grid_all }
+    let rail = if grouped_list { rail_geometry(w, &sections, list_y(), start_vp_h()) } else { Vec::new() };
+    StartLayout { nodes, filtered: f, content_h: y, pin_count, recent_count, horizontal_recent, app_count, all_grid: grid_all, rail }
 }
 
 pub(super) fn start_node_rect(left: i32, top: i32, right: i32, bottom: i32, scroll_y: i32) -> RECT {
@@ -1308,6 +1342,43 @@ mod recent_tiles_tests {
             assert_eq!(cols[0].0, w - cols[GRID_COLS - 1].1);
         }
         const { assert!(RECENT_H < 2 * LIST_H) };
+    }
+
+    #[test]
+    fn fixed_rail_is_centred_inside_the_viewport_and_jumps_to_section_anchors() {
+        let sections = vec![("#".to_string(), 10), ("A".to_string(), 40), ("B".to_string(), 90)];
+        let rail = rail_geometry(560, &sections, 66, 300);
+        assert_eq!(rail.len(), 3);
+        assert!(rail.iter().all(|r| r.left == 526 && r.right == 548), "rail stays inside the right padding");
+        assert_eq!((rail[0].top, rail[0].bottom), (183, 205));
+        assert_eq!((rail[2].top, rail[2].bottom), (227, 249));
+        assert_eq!(rail[0].anchor, 10); // anchors are content coordinates and remain independent of rail's fixed y
+        assert_eq!(active_rail(&rail, 0, 100), Some(0));
+        assert_eq!(active_rail(&rail, 0, 0), Some(0), "everything fits: the first section leads");
+        assert_eq!(active_rail(&rail, 35, 100), Some(0));
+        assert_eq!(active_rail(&rail, 40, 100), Some(1));
+        assert_eq!(active_rail(&rail, 94, 100), Some(2));
+        assert_eq!(active_rail(&rail, 100, 100), Some(2), "bottom stays on the last, possibly short, section");
+        assert_eq!(rail_jump_target(&rail, 0, 100), Some(8));
+        assert_eq!(rail_jump_target(&rail, 1, 100), Some(38));
+        assert_eq!(rail_jump_target(&rail, 2, 100), Some(88));
+        assert_eq!(rail_jump_target(&rail, 2, 30), Some(30), "short trailing section clamps to maximum scroll");
+        assert_eq!(rail_jump_target(&rail, 3, 100), None);
+        assert!(rail_geometry(560, &sections[..1], 66, 300).is_empty(), "one section needs no navigation");
+        assert!(rail_geometry(560, &sections, 66, 0).is_empty());
+    }
+
+    #[test]
+    fn large_alphabet_rail_shrinks_rows_to_remain_visible() {
+        let sections: Vec<(String, i32)> = (0..27).map(|i| (i.to_string(), i * 20)).collect();
+        let rail = rail_geometry(560, &sections, 66, 378);
+        let h = rail[0].bottom - rail[0].top;
+        assert_eq!(h, 14);
+        assert!(rail.last().unwrap().bottom <= 66 + 378);
+        assert!(rail.iter().all(|r| r.bottom > r.top));
+        let short = rail_geometry(560, &sections, 66, 120);
+        assert!(short.iter().all(|r| r.top >= 66 && r.bottom <= 66 + 120), "even a minimum-height viewport keeps every letter visible");
+        assert!(short.iter().all(|r| r.bottom > r.top));
     }
 
     #[test]

@@ -39,6 +39,7 @@ mod wu;
 mod labels;
 mod live;
 mod look;
+mod startmenu_rows; // custom: Start menu appearance switches on Personalization
 mod rows;
 mod deskicon_rows; // custom: desktop-icon switches on the Appearance page
 mod security;
@@ -145,6 +146,8 @@ enum Op {
     HotPass, // asks for the hotspot's password
     UiLang, // the language of every WinRust program
     Look(u8), // a setting of the WinRust bar, see look.rs
+    StartList,
+    StartGroups,
     WinRustAutoUpdate, // turns WinRust's scheduled auto-update on/off
     LiveScreen, // which display the video rows below act on
     LiveVolume,

@@ -78,6 +78,7 @@ enum Act {
     NoteOpen(u32), // read it in full (#339)
     NoteClear,
     App(usize), // index into the filtered list
+    StartLetter(usize), // fixed first-letter navigation rail of the grouped All list
     PinItem(usize), // top-level Pinned Start App or Pinned Group index
     PinGroupBackdrop, // dimmed area behind an open Pinned Group card
     PinGroupCard, // empty area inside an open Pinned Group card
@@ -154,7 +155,7 @@ thread_local! {
     static QUERY_GEN: Cell<u64> = const { Cell::new(0) };
     static PINNED_GEN: Cell<u64> = const { Cell::new(0) };
     static OPEN_GROUP_GEN: Cell<u64> = const { Cell::new(0) };
-    static FILTER_CACHE: RefCell<Option<((u64, u64, u64, u64, u64), Vec<usize>, Seg)>> = const { RefCell::new(None) };
+    static FILTER_CACHE: RefCell<Option<((u64, u64, u64, u64, u64, u64), Vec<usize>, Seg)>> = const { RefCell::new(None) };
     static SEG: Cell<Seg> = const { Cell::new(Seg { at: 0, n: 0, new: 0 }) }; // the recent apps in the list as it is shown
     static SCROLL: Cell<usize> = const { Cell::new(0) };
     static SELALL: Cell<bool> = const { Cell::new(false) }; // Ctrl+A in the search: the next key replaces the query
@@ -343,6 +344,18 @@ pub(crate) fn current_hwnd() -> Option<HWND> {
 pub(super) unsafe fn invalidate() {
     let h = FH.get();
     if !h.is_null() { InvalidateRect(h, null(), 0); }
+}
+
+/// Shared Start preferences changed in rust-settings (or topbar's own settings): reread immediately, clamp the open
+/// panel's scroll range to the new content and repaint without closing it or disturbing the search query.
+pub(super) unsafe fn start_preferences_changed() {
+    crate::start_prefs::reload();
+    if is_open(Kind::Start) && !crate::mac() {
+        clear_tile_glide();
+        OVER.set(None);
+        clamp_start_scroll(size(Kind::Start).0);
+        invalidate();
+    }
 }
 
 pub(crate) fn clear_windows_recent() { start::clear_windows_recent(); }
@@ -614,6 +627,12 @@ fn rects(k: Kind) -> Vec<(RECT, Act)> {
                         }
                         StartNode::SectionHeader { .. } | StartNode::LetterHeader { .. } => {}
                     }
+                }
+                // Fixed rail after nodes: once the row ends are shortened it never overlaps an app row. act_at scans
+                // in reverse, so these explicit targets win at the right edge.
+                for (i, item) in layout.rail.iter().enumerate() {
+                    let rc = r(item.left, item.top, item.right, item.bottom);
+                    if let Some(rc) = clip_to_vp(rc) { nodes_v.push((rc, Act::StartLetter(i))); }
                 }
                 nodes_v
             };
@@ -1641,6 +1660,16 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
         Act::App(i) => {
             if launch(i) {
                 close();
+            }
+        }
+        Act::StartLetter(i) => {
+            let layout = start_layout(size(Kind::Start).0);
+            let max_y = max_scroll_y(layout.content_h);
+            if let Some(target) = rail_jump_target(&layout.rail, i, max_y) {
+                SCROLL_Y.set(target);
+                clear_tile_glide();
+                BUSY.set(true); // next animation frame paints the new offset and refreshes the active letter
+                unsafe { InvalidateRect(FH.get(), null(), 0) };
             }
         }
         Act::Fav(ai) => {
