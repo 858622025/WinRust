@@ -4,14 +4,14 @@ use super::*;
 use i18n::shortcuts::{self as sc, Action};
 pub(super) static WIN_ALONE: AtomicBool = AtomicBool::new(false);
 pub(super) static REMOTE_FG: AtomicBool = AtomicBool::new(false);
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize};
 
 const PROBE_TAG: usize = 0x5752_5442;
 mod keyfilter; // custom: tag our synthetic keys, accept external injected input
+mod claims; // per-physical-key ownership ledger, independent of modifier state
 pub(crate) use keyfilter::SYNTH_TAG;
 use keyfilter::own_synthetic;
-static TILE_KEY_DOWN: AtomicBool = AtomicBool::new(false);
-static TILE_VK: AtomicU32 = AtomicU32::new(0);
+static CLAIMS: std::sync::Mutex<claims::Claims> = std::sync::Mutex::new(claims::Claims::new());
 static WIN_DOWN: AtomicU8 = AtomicU8::new(0); // LWin 1, RWin 2, from every event the hook sees
 // Modifier state from the hook's own real down/up sequence (left bit 1, right bit 2). Shortcut matching must not use
 // GetAsyncKeyState here: after the bar masks a release with SendInput, that snapshot can keep reporting the modifier
@@ -20,15 +20,27 @@ static ALT_HELD: AtomicU8 = AtomicU8::new(0);
 static CTRL_HELD: AtomicU8 = AtomicU8::new(0);
 static SHIFT_HELD: AtomicU8 = AtomicU8::new(0);
 static SWALLOWED_WIN: AtomicU8 = AtomicU8::new(0); // LWin 1, RWin 2 swallowed at key-down when SendInput was blocked
-static SWALLOWED_L: AtomicBool = AtomicBool::new(false);
 static CHORD_NEEDS_E8: AtomicBool = AtomicBool::new(false);
 static SENDINPUT_BLOCKED: AtomicBool = AtomicBool::new(false);
 static SUPPRESS_STOCK_START_UNTIL: AtomicU64 = AtomicU64::new(0);
-static WIN_HELD: AtomicU32 = AtomicU32::new(0); // Win+key still down: auto-repeat must not re-fire the action
 static PREV_DESKTOP: AtomicUsize = AtomicUsize::new(usize::MAX);
 
-thread_local! {
-    static SWALLOWED_KEYS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+/// Records ownership of a key whose real down the hook swallowed. The first call for a physical press wins; repeats
+/// keep the existing record so their action fires only once.
+fn claim_key(vk: u32) -> bool { CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).claim(vk) }
+fn release_claimed(vk: u32) -> bool { CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).release(vk) }
+fn has_claims() -> bool { !CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).is_empty() }
+
+/// Called after every event. Once no modifier or claimed key is physically down there is no chord left to remember:
+/// clear pending Win-tap, masked-release retry and swallowed-modifier bookkeeping. Timed stock-Start suppression is a
+/// short OS guard, not key memory, and expires on its own clock. Alt+Tab's SWITCHING is owned by the switcher window.
+fn clear_memory_when_neutral() {
+    let neutral = ALT_HELD.load(Relaxed) | CTRL_HELD.load(Relaxed) | SHIFT_HELD.load(Relaxed) | WIN_DOWN.load(Relaxed) == 0 && !has_claims();
+    if neutral {
+        WIN_ALONE.store(false, Relaxed);
+        CHORD_NEEDS_E8.store(false, Relaxed);
+        SWALLOWED_WIN.store(0, Relaxed);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,7 +347,14 @@ pub(crate) unsafe fn run_box() {
 }
 
 /// Win key on its own opens our Start. Runs on its own thread so a busy bar can never stall the system keyboard.
+/// Wrapper: every path, including early swallowed-event returns, runs the neutral-state cleanup after the event.
 pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let result = unsafe { kb_hook_event(n, w, l) };
+    clear_memory_when_neutral();
+    result
+}
+
+unsafe fn kb_hook_event(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n >= 0 {
         let k = &*(l as *const KBDLLHOOKSTRUCT);
         // Ignore only this bar's own synthetic keys (all tagged at the source) and Unicode packet events. Injected
@@ -349,6 +368,12 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             let seen = held.load(Relaxed);
             let next = modifier_bits_after(seen, k.vkCode, down0);
             if next != seen { held.store(next, Relaxed); }
+        }
+        // A real key-up belongs to the press that was swallowed, not to whichever key happened to be handled last.
+        // Unclaimed releases fall through untouched. This also covers Alt when the switcher swallowed its release,
+        // Win+L under UIPI and ordinary repeats.
+        if !down0 && release_claimed(k.vkCode) {
+            return 1;
         }
         // the settings window waits for the new screenshot hotkey
         if down0 && settings::record_key(k.vkCode) {
@@ -426,21 +451,6 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         {
-            if !down0 && WIN_HELD.load(Relaxed) == k.vkCode {
-                WIN_HELD.store(0, Relaxed); // also when Win was let go first
-            }
-            // the release of a key swallowed at key-down (SendInput blocked) is swallowed too
-            if !down0 {
-                if k.vkCode == b'L' as u32 && SWALLOWED_L.swap(false, Relaxed) {
-                    return 1;
-                }
-                let swallowed_key = SWALLOWED_KEYS.with_borrow_mut(|keys| {
-                    keys.iter().position(|&vk| vk == k.vkCode).map(|i| keys.swap_remove(i)).is_some()
-                });
-                if swallowed_key {
-                    return 1;
-                }
-            }
             // Let remote desktop / VM clients handle Win, Win+<key>, and Alt+Tab themselves (#771).
             if REMOTE_FG.load(Relaxed) && !SWITCHING.load(Relaxed) {
                 WIN_ALONE.store(false, Relaxed);
@@ -463,7 +473,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             let held_win = || WIN_DOWN.load(Relaxed) != 0;
             // Win+L while Win was swallowed: Windows never sees the chord, so lock here
             if k.vkCode == b'L' as u32 && down0 && SWALLOWED_WIN.load(Relaxed) != 0 && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
-                if !SWALLOWED_L.swap(true, Relaxed) {
+                if claim_key(k.vkCode) {
                     WIN_ALONE.store(false, Relaxed);
                     CHORD_NEEDS_E8.store(false, Relaxed);
                     WIN_DOWN.store(0, Relaxed);
@@ -488,25 +498,24 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                     }
                 }
             };
-            // the tiling shortcut (default Ctrl+Alt+T) runs the same action as the bar settings window, once per key press
-            if k.vkCode == TILE_VK.load(Relaxed) && !down0 && TILE_KEY_DOWN.swap(false, Relaxed) {
-                return 1;
-            }
+            // The tiling shortcut (default Win+Alt+T) runs the same action as the bar settings window. Only its matching
+            // trigger key is claimed; unbound modifier combinations are never entered in this ledger or swallowed.
             if down0 && is(Action::BarTile) {
-                if !TILE_KEY_DOWN.swap(true, Relaxed) {
+                if claim_key(k.vkCode) {
                     eat_win();
-                    TILE_VK.store(k.vkCode, Relaxed);
                     PostMessageW(BAR.load(Relaxed) as HWND, TILE_WINDOWS, 0, 0);
                 }
                 return 1;
             }
             // Win+Shift+R: record the screen, or end the recording
             if crate::snip::records(opt(Opt::NoSnip) != 0, sc::cached(Action::BarRecord), cur, k.vkCode) {
-                if down0 && WIN_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
-                    eat_win();
-                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 6, 0);
+                if down0 {
+                    if claim_key(k.vkCode) {
+                        eat_win();
+                        PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 6, 0);
+                    }
+                    return 1;
                 }
-                return 1;
             }
             let capture = crate::snip::owned(
                 opt(Opt::NoSnip) != 0,
@@ -521,30 +530,32 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             );
             // ShareX owns PrtSc while it runs (#1079); the process list is read only on that key press
             if let Some(capture) = capture.filter(|_| k.vkCode != VK_SNAPSHOT as u32 || !winrust_common::proc::list().iter().any(|(_, n)| n.eq_ignore_ascii_case("ShareX.exe"))) {
-                if down0 && WIN_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
-                    if cur & sc::MOD_WIN != 0 {
-                        // a key between Win down and up, so Windows does not open Start on release (the same key keeps a
-                        // released Alt from opening the window's menu)
-                        suppress_start();
-                    } else {
-                        WIN_ALONE.store(false, Relaxed);
-                        if cur & sc::MOD_ALT != 0 {
-                            // a key between Alt down and up, so Windows does not open the window's menu on release
-                            queue_mask(0);
+                if down0 {
+                    if claim_key(k.vkCode) {
+                        if cur & sc::MOD_WIN != 0 {
+                            // a key between Win down and up, so Windows does not open Start on release (the same key keeps a
+                            // released Alt from opening the window's menu)
+                            suppress_start();
+                        } else {
+                            WIN_ALONE.store(false, Relaxed);
+                            if cur & sc::MOD_ALT != 0 {
+                                // a key between Alt down and up, so Windows does not open the window's menu on release
+                                queue_mask(0);
+                            }
                         }
+                        let wp = match capture {
+                            crate::snip::Snip::Region => 0,
+                            crate::snip::Snip::Screen => 1,
+                            crate::snip::Snip::Window => 3,
+                        };
+                        PostMessageW(BAR.load(Relaxed) as HWND, SNIP, wp, 0);
                     }
-                    let wp = match capture {
-                        crate::snip::Snip::Region => 0,
-                        crate::snip::Snip::Screen => 1,
-                        crate::snip::Snip::Window => 3,
-                    };
-                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, wp, 0);
+                    return 1;
                 }
-                return 1;
             }
             // Win+1..9: the n-th app button of the bar (Windows 11 taskbar behaviour)
-            if (0x31..=0x39).contains(&k.vkCode) && held_win() && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
-                if down0 {
+            if down0 && (0x31..=0x39).contains(&k.vkCode) && held_win() && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
+                if claim_key(k.vkCode) {
                     suppress_start(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, WIN_NUM, k.vkCode as usize - 0x31, 0);
                 }
@@ -557,8 +568,8 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 .find_map(|(i, a)| is(a).then_some(i))
                 .or_else(|| is(Action::DesktopPrev).then_some(usize::MAX));
             if let Some(id) = desktop_id {
-                if !sc::is_modifier_vk(k.vkCode) {
-                    if down0 && WIN_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
+                if down0 && !sc::is_modifier_vk(k.vkCode) {
+                    if claim_key(k.vkCode) {
                         eat_win();
                         let need_win = cur & sc::MOD_WIN == 0;
                         std::thread::spawn(move || switch_desktop(if id == usize::MAX { PREV_DESKTOP.load(Relaxed) } else { id }, need_win));
@@ -585,10 +596,12 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                     return CallNextHookEx(null_mut(), n, w, l);
                 }
                 if down0 {
-                    suppress_start(); // a key between Win down and up: no Start menu on release
-                    PostMessageW(BAR.load(Relaxed) as HWND, NEXT_LANG, held(VK_SHIFT) as usize, 0);
+                    if claim_key(k.vkCode) {
+                        suppress_start(); // a key between Win down and up: no Start menu on release
+                        PostMessageW(BAR.load(Relaxed) as HWND, NEXT_LANG, held(VK_SHIFT) as usize, 0);
+                    }
+                    return 1;
                 }
-                return 1;
             }
             // Open files / Show desktop / Open settings / Open terminal: handled in this elevated hook
             // (default Win+E / Win+D / Win+I / Win+T)
@@ -596,76 +609,90 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 if !sc::is_modifier_vk(k.vkCode) {
                     let files_default = sc::cached(Action::ShellOpenFiles) == Action::ShellOpenFiles.default();
                     if owns_shell_hook(act, files_default, file_manager::replacement().is_some()) {
-                        if down0 && WIN_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
-                            eat_win();
-                            match act {
-                                ShellHook::Files => { std::thread::spawn(|| unsafe { open(&wide(winrust_common::THIS_PC)); }); }
-                                // Show desktop: the shortcut alone may be primary-only (setting read on each press)
-                                ShellHook::Desktop => { std::thread::spawn(winrust_common::desktop::toggle_shortcut); }
-                                ShellHook::Settings => { std::thread::spawn(|| winrust_common::settings::open("ms-settings:")); }
-                                ShellHook::Terminal => { std::thread::spawn(|| unsafe { open_terminal(); }); }
+                        if down0 {
+                            if claim_key(k.vkCode) {
+                                eat_win();
+                                match act {
+                                    ShellHook::Files => { std::thread::spawn(|| unsafe { open(&wide(winrust_common::THIS_PC)); }); }
+                                    // Show desktop: the shortcut alone may be primary-only (setting read on each press)
+                                    ShellHook::Desktop => { std::thread::spawn(winrust_common::desktop::toggle_shortcut); }
+                                    ShellHook::Settings => { std::thread::spawn(|| winrust_common::settings::open("ms-settings:")); }
+                                    ShellHook::Terminal => { std::thread::spawn(|| unsafe { open_terminal(); }); }
+                                }
                             }
+                            return 1;
                         }
-                        return 1;
                     }
                 }
             }
             // Win+R: always our Run box, also while Explorer runs (lent to Settings, or not replaced): its own box is the plain one
             if is(Action::SearchRun) {
                 if down0 {
-                    eat_win();
-                    run_box();
+                    if claim_key(k.vkCode) {
+                        eat_win();
+                        run_box();
+                    }
+                    return 1;
                 }
-                return 1;
             }
             // Win+S / Win+Q: our search card when it runs (rust-search switches Windows' own search off, so they opened nothing)
             if is(Action::SearchWinS) || matches_win_q_fallback(&sc::cached_table(), cur, k.vkCode) {
                 let h = launcher_hwnd();
                 if !h.is_null() {
                     if down0 {
-                        eat_win();
-                        allow_fg(h);
-                        PostMessageW(h, WM_HOTKEY, 1, 0); // id 1: search mode, like Win+S
+                        if claim_key(k.vkCode) {
+                            eat_win();
+                            allow_fg(h);
+                            PostMessageW(h, WM_HOTKEY, 1, 0); // id 1: search mode, like Win+S
+                        }
+                        return 1;
                     }
-                    return 1;
                 }
             }
             // Win+V: clipboard history is Explorer's; without it, ours (#171)
             // (a shortcut of the user's own is ours also while Explorer runs: Explorer does not know it)
             if (!EXPLORER_UP.load(Relaxed) || sc::cached(Action::BarClip) != Action::BarClip.default()) && is(Action::BarClip) {
                 if down0 {
-                    eat_win();
-                    PostMessageW(BAR.load(Relaxed) as HWND, WIN_V, 0, 0);
+                    if claim_key(k.vkCode) {
+                        eat_win();
+                        PostMessageW(BAR.load(Relaxed) as HWND, WIN_V, 0, 0);
+                    }
+                    return 1;
                 }
-                return 1;
             }
             // Win+. / Win+;: emoji picker is Explorer's; without it, ours (#581)
             // (a shortcut of the user's own is ours also while Explorer runs: Explorer does not know it)
             if matches_emoji_hook(&sc::cached_table(), cur, k.vkCode, EXPLORER_UP.load(Relaxed)) {
                 if down0 {
-                    eat_win();
-                    PostMessageW(BAR.load(Relaxed) as HWND, WIN_EMOJI, 0, 0);
+                    if claim_key(k.vkCode) {
+                        eat_win();
+                        PostMessageW(BAR.load(Relaxed) as HWND, WIN_EMOJI, 0, 0);
+                    }
+                    return 1;
                 }
-                return 1;
             }
             // Win+arrows (snap, maximize, minimize; with Shift Left/Right: to the next monitor), Win+M, Win+Shift+M and Win+Home
             // are Explorer's; without it, ours (a shortcut of the user's own is ours also while Explorer runs).
             // Ctrl+Win+Left/Right stay Windows' own (virtual desktops, also sent by switch_desktop).
             if let Some((msg, wp, lp)) = match_window_mgmt_hook(&sc::cached_table(), cur, k.vkCode, EXPLORER_UP.load(Relaxed)) {
                 // once per press: a held key must not throw the window across every slot
-                if down0 && WIN_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
-                    eat_win();
-                    PostMessageW(BAR.load(Relaxed) as HWND, msg, wp, lp);
+                if down0 {
+                    if claim_key(k.vkCode) {
+                        eat_win();
+                        PostMessageW(BAR.load(Relaxed) as HWND, msg, wp, lp);
+                    }
+                    return 1;
                 }
-                return 1;
             }
             // Win+X: our power-user menu (the one Start's right click opens); Explorer's needs its own taskbar, which is hidden
             if is(Action::BarPowerMenu) {
                 if down0 {
-                    eat_win();
-                    PostMessageW(BAR.load(Relaxed) as HWND, WIN_X, 0, 0);
+                    if claim_key(k.vkCode) {
+                        eat_win();
+                        PostMessageW(BAR.load(Relaxed) as HWND, WIN_X, 0, 0);
+                    }
+                    return 1;
                 }
-                return 1;
             }
             let down = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
             let bar = BAR.load(Relaxed) as HWND;
@@ -673,13 +700,15 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             // game often takes the focus straight back.
             if k.vkCode == VK_TAB as u32 && k.flags & LLKHF_ALTDOWN != 0 && GetAsyncKeyState(VK_CONTROL as i32) >= 0 {
                 if down {
+                    let _ = claim_key(k.vkCode); // repeats keep one ownership entry but still advance the switcher
                     SWITCHING.store(true, Relaxed);
                     PostMessageW(bar, ALT_TAB, (GetAsyncKeyState(VK_SHIFT as i32) < 0) as usize, 0);
+                    return 1;
                 }
-                return 1;
             }
             if SWITCHING.load(Relaxed) {
                 if k.vkCode == VK_ESCAPE as u32 && down {
+                    let _ = claim_key(k.vkCode);
                     SWITCHING.store(false, Relaxed);
                     PostMessageW(bar, ALT_UP, 1, 0);
                     return 1;
@@ -687,6 +716,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 // the switcher owns these keys while open (they must not reach the app behind it, #92)
                 if matches!(k.vkCode as u16, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_DELETE | VK_RETURN) {
                     if down {
+                        let _ = claim_key(k.vkCode);
                         match k.vkCode as u16 {
                             VK_LEFT | VK_UP => { PostMessageW(bar, ALT_TAB, 1, 0); }
                             VK_RIGHT | VK_DOWN => { PostMessageW(bar, ALT_TAB, 0, 0); }
@@ -698,8 +728,8 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                                 queue_mask(0);
                             }
                         }
+                        return 1;
                     }
-                    return 1;
                 }
                 if matches!(k.vkCode as u16, VK_LMENU | VK_RMENU | VK_MENU) && !down {
                     SWITCHING.store(false, Relaxed);
@@ -763,11 +793,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             } else if down {
                 WIN_ALONE.store(false, Relaxed); // Win+something else: a shortcut, not a Start press
                 if SWALLOWED_WIN.load(Relaxed) != 0 && !sc::is_modifier_vk(k.vkCode) {
-                    SWALLOWED_KEYS.with_borrow_mut(|keys| {
-                        if !keys.contains(&k.vkCode) {
-                            keys.push(k.vkCode);
-                        }
-                    });
+                    let _ = claim_key(k.vkCode);
                     return 1; // prevent unhandled Win+key (e.g. Win+Tab, Win+G) from leaking a bare key into the game
                 }
             }
