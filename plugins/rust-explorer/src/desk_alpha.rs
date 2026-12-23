@@ -307,7 +307,7 @@ fn split_atoms(text: &str) -> Vec<(String, bool)> {
 /// Wraps a label into at most `max_lines` lines no wider than `max_w` (measured with `measure`).
 /// A word wider than the line is cut at a character; whenever the label does not fit, the last
 /// line is shortened and ends with `…`, the way the desktop shows long names.
-fn wrap_label(text: &str, max_w: i32, max_lines: usize, measure: &dyn Fn(&str) -> i32) -> Vec<String> {
+pub(crate) fn wrap_label(text: &str, max_w: i32, max_lines: usize, measure: &dyn Fn(&str) -> i32) -> Vec<String> {
     let atoms = split_atoms(text);
     let max_lines = max_lines.max(1);
     let mut lines: Vec<String> = Vec::new();
@@ -348,6 +348,15 @@ fn wrap_label(text: &str, max_w: i32, max_lines: usize, measure: &dyn Fn(&str) -
         }
     }
     lines
+}
+
+/// Usable label width inside the desktop's square-proportioned icon tile. Other icon surfaces (the fences on the
+/// desktop) use this same rule so their wrapping breaks at the same words as the desktop labels.
+pub(crate) fn label_max_width(icon_px: i32, cell_w: i32) -> i32 {
+    let max_w = (icon_px + (icon_px * 11) / 10).max(icon_px + 34);
+    let min_w = icon_px + 26;
+    let tile_w = (cell_w - ui::sc(10)).min(max_w).max(min_w).min(cell_w.max(min_w));
+    (tile_w - ui::sc(4) * 2).max(24)
 }
 
 /// Draws the wrapped, centred label with GDI (hinted glyphs, grayscale AA) into a white-on-black DIB
@@ -576,7 +585,7 @@ unsafe fn refresh_layout(list: HWND, cw: i32, ch: i32) {
     let sp = put(list, LVM_GETITEMSPACING, 0, 0) as u32;
     let (cell_w, cell_h) = (((sp & 0xFFFF) as i32).max(icon_px + ui::sc(28)), ((sp >> 16) as i32).max(icon_px + ui::sc(36)));
     let count = (put(list, LVM_GETITEMCOUNT, 0, 0).max(0) as usize).min(rows_snap.len());
-    let (pad_top, gap, pad_bot, pad_x) = (ui::sc(6), ui::sc(5), ui::sc(6), ui::sc(4));
+    let (pad_top, gap, pad_bot) = (ui::sc(6), ui::sc(5), ui::sc(6));
 
     let mut items = Vec::with_capacity(count);
     for i in 0..count {
@@ -590,8 +599,7 @@ unsafe fn refresh_layout(list: HWND, cw: i32, ch: i32) {
         };
         let st_bits = SendMessageW(list, LVM_GETITEMSTATE, i, (LVIS_SELECTED | LVIS_DROPHILITED) as isize) as u32;
         let (sel, drop_lit) = ((st_bits & LVIS_SELECTED) != 0, (st_bits & LVIS_DROPHILITED) != 0);
-        let (_, tw, _) = compute_tile_rect(cx, iy, icon_px, cell_w, cell_h, 20, pad_top, gap, pad_bot, cw, ch);
-        let max_lbl_w = (tw - pad_x * 2).max(24);
+        let max_lbl_w = label_max_width(icon_px, cell_w);
         let (ref raw, ref name, is_dir, hdr, sys_idx) = rows_snap[i];
         let clip = if hdr || !crate::clipcue::any() { crate::clipcue::NONE } else { crate::clipcue::state(&dir.join(raw.as_str())) };
         let text_h = ensure_label(name, max_lbl_w, font_px, if sel { 3 } else { 2 }).map_or((font_px * 1.4).ceil() as i32, |v| v.3);
