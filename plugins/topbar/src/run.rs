@@ -27,19 +27,6 @@ static PREV_DESKTOP: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 /// Records ownership of a key whose real down the hook swallowed. The first call for a physical press wins; repeats
 /// keep the existing record so their action fires only once.
-/// Temporary field diagnostics for the keyboard observation build: only active while `%APPDATA%\WinRust\key-trace.on`
-/// exists. Never changes routing; the release build can remove this after the keyboard state machine is settled.
-fn key_trace(line: &str) {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("APPDATA").is_some_and(|p| std::path::Path::new(&p).join("WinRust").join("key-trace.on").exists())) { return; }
-    if let Some(dir) = std::env::var_os("APPDATA") {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(&dir).join("WinRust").join("key-trace.log")) {
-            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-            let _ = writeln!(f, "{ms} {line}");
-        }
-    }
-}
 fn claim_key(vk: u32) -> bool { CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).claim(vk) }
 fn release_claimed(vk: u32) -> bool { CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).release(vk) }
 fn has_claims() -> bool { !CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).is_empty() }
@@ -372,14 +359,12 @@ pub(crate) unsafe fn run_box() {
 pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let result = unsafe { kb_hook_event(n, w, l) };
     clear_memory_when_neutral();
-    key_trace(&format!("  => result={result} post alt={} ctrl={} shift={} win={} claims={:?}", ALT_HELD.load(Relaxed), CTRL_HELD.load(Relaxed), SHIFT_HELD.load(Relaxed), WIN_DOWN.load(Relaxed), CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).occupied()));
     result
 }
 
 unsafe fn kb_hook_event(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n >= 0 {
         let k = &*(l as *const KBDLLHOOKSTRUCT);
-        key_trace(&format!("evt vk={:02X} w={:X} flags={:X} extra={:X} pre alt={} ctrl={} shift={} win={} claims={:?}", k.vkCode, w, k.flags, k.dwExtraInfo, ALT_HELD.load(Relaxed), CTRL_HELD.load(Relaxed), SHIFT_HELD.load(Relaxed), WIN_DOWN.load(Relaxed), CLAIMS.lock().unwrap_or_else(|e| e.into_inner()).occupied()));
         // Ignore only this bar's own synthetic keys (all tagged at the source) and Unicode packet events. Injected
         // keyboard input from a remote-desktop client, macro keyboard or accessibility tool is the user's input too.
         if own_synthetic(k.vkCode, k.dwExtraInfo) {
@@ -525,7 +510,6 @@ unsafe fn kb_hook_event(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             // trigger key is claimed; unbound modifier combinations are never entered in this ledger or swallowed.
             if down0 && is(Action::BarTile) {
                 let first = claim_key(k.vkCode);
-                key_trace(&format!("  tile matched cur={cur:#X} first={first}"));
                 if first {
                     eat_win();
                     PostMessageW(BAR.load(Relaxed) as HWND, TILE_WINDOWS, 0, 0);

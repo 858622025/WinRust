@@ -35,7 +35,6 @@ impl Claims {
     }
 
     pub(super) fn is_empty(&self) -> bool { self.count == 0 }
-    pub(super) fn occupied(&self) -> Vec<u8> { self.down.iter().enumerate().filter_map(|(i, &on)| on.then_some(i as u8)).collect() }
 }
 
 #[cfg(test)]
