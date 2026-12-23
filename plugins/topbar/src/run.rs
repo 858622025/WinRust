@@ -7,9 +7,9 @@ pub(super) static REMOTE_FG: AtomicBool = AtomicBool::new(false);
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize};
 
 const PROBE_TAG: usize = 0x5752_5442;
-mod keyfilter; // input provenance: recognize our tagged output, keep untrusted synthetic input out of Win shortcuts
+mod keyfilter; // custom: tag our synthetic keys, accept external injected input
 pub(crate) use keyfilter::SYNTH_TAG;
-use keyfilter::{is_own_synthetic, is_user_input};
+use keyfilter::own_synthetic;
 static TILE_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 static TILE_VK: AtomicU32 = AtomicU32::new(0);
 static WIN_DOWN: AtomicU8 = AtomicU8::new(0); // LWin 1, RWin 2, from every event the hook sees
@@ -312,9 +312,9 @@ pub(crate) unsafe fn run_box() {
 pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n >= 0 {
         let k = &*(l as *const KBDLLHOOKSTRUCT);
-        // Pass over this bar's own tagged synthetic keys and Unicode packets without updating Win state or triggering
-        // a shortcut. Untrusted synthetic input from other processes is rejected by the gates around shortcut handling.
-        if is_own_synthetic(k.vkCode, k.dwExtraInfo) {
+        // Ignore only this bar's own synthetic keys (all tagged at the source) and Unicode packet events. Injected
+        // keyboard input from a remote-desktop client, macro keyboard or accessibility tool is the user's input too.
+        if own_synthetic(k.vkCode, k.dwExtraInfo) {
             return CallNextHookEx(null_mut(), n, w, l);
         }
         let down0 = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
@@ -383,7 +383,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if k.vkCode == b'L' as u32 && down0 {
                 WIN_ALONE.store(false, Relaxed); // Win+L release goes to the Secure Desktop
             }
-        } else if !matches!(k.vkCode as u16, VK_LWIN | VK_RWIN) && down0 && is_user_input(k.flags, k.vkCode, k.dwExtraInfo) {
+        } else if !matches!(k.vkCode as u16, VK_LWIN | VK_RWIN) && down0 {
             // a lost release leaves Win held: typing G then opened the Game Bar (#308)
             let sys = (GetAsyncKeyState(VK_LWIN as i32) < 0) as u8 | ((GetAsyncKeyState(VK_RWIN as i32) < 0) as u8) << 1;
             let stuck = stuck_win(next_win, sys);
@@ -393,7 +393,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
             }
         }
-        if is_user_input(k.flags, k.vkCode, k.dwExtraInfo) {
+        {
             if !down0 && WIN_HELD.load(Relaxed) == k.vkCode {
                 WIN_HELD.store(0, Relaxed); // also when Win was let go first
             }
