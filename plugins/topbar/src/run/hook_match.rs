@@ -21,13 +21,14 @@ pub(super) fn match_shell_hook(table: &i18n::shortcuts::Table, cur: u32, vk: u32
     .find_map(|(act, hook)| table[act as usize].matches(cur, vk).then_some(hook))
 }
 
-/// Default Win+E belongs to WinRust only while its file manager replaces Explorer. Otherwise leave the key
-/// to Windows or to another file manager's integration (e.g. Arke, #1070); a user's own remap is still ours.
-pub(super) fn owns_shell_hook(act: ShellHook, files_default: bool, has_file_manager: bool) -> bool {
-    act != ShellHook::Files || !files_default || has_file_manager
+/// WinRust's shortcut table has priority over Windows and third-party integrations. Any matched shell action,
+/// including default Win+E, is consumed here before another program sees it. The action chooses the configured file
+/// manager; other programs' own shortcuts do not get a veto over an entry in WinRust's table.
+pub(super) fn owns_shell_hook(act: ShellHook, _files_default: bool, _has_file_manager: bool) -> bool {
+    matches!(act, ShellHook::Files | ShellHook::Desktop | ShellHook::Settings | ShellHook::Terminal)
 }
 
-pub(super) fn match_window_mgmt_hook(table: &i18n::shortcuts::Table, cur: u32, vk: u32, explorer_up: bool) -> Option<(u32, usize, isize)> {
+pub(super) fn match_window_mgmt_hook(table: &i18n::shortcuts::Table, cur: u32, vk: u32, _explorer_up: bool) -> Option<(u32, usize, isize)> {
     use i18n::shortcuts::Action;
     for (act, msg, wp, lp) in [
         (Action::BarSnapLeft, WIN_ARROW, 0, 0),
@@ -41,7 +42,7 @@ pub(super) fn match_window_mgmt_hook(table: &i18n::shortcuts::Table, cur: u32, v
         (Action::BarMinimizeOthers, WIN_MIN, 2, 0),
     ] {
         let configured = table[act as usize];
-        if (!explorer_up || configured != act.default()) && configured.matches(cur, vk) {
+        if configured.matches(cur, vk) {
             return Some((msg, wp, lp));
         }
     }
@@ -60,7 +61,7 @@ pub(super) fn matches_emoji_hook(table: &i18n::shortcuts::Table, cur: u32, vk: u
     use i18n::shortcuts::{self as sc, Action};
     let configured = table[Action::BarEmoji as usize];
     let is_default = configured == Action::BarEmoji.default();
-    if (!explorer_up || !is_default) && configured.matches(cur, vk) {
+    if configured.matches(cur, vk) {
         return true;
     }
     !explorer_up

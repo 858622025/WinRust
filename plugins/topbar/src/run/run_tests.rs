@@ -156,10 +156,11 @@ fn emoji_and_win_q_fallbacks_respect_remaps_and_disables() {
     let dot = VK_OEM_PERIOD as u32;
     let semi = VK_OEM_1 as u32;
 
-    // Defaults trigger when Explorer is down, defer to Explorer when up
-    assert!(matches_emoji_hook(&t, MOD_WIN, dot, false));
+    // WinRust table entries win even while Explorer is up; the unlisted Win+; fallback only exists without Explorer.
+    for explorer_up in [false, true] {
+        assert!(matches_emoji_hook(&t, MOD_WIN, dot, explorer_up));
+    }
     assert!(matches_emoji_hook(&t, MOD_WIN, semi, false));
-    assert!(!matches_emoji_hook(&t, MOD_WIN, dot, true));
     assert!(!matches_emoji_hook(&t, MOD_WIN, semi, true));
     assert!(matches_win_q_fallback(&t, MOD_WIN, 0x51));
 
@@ -209,10 +210,11 @@ fn window_mgmt_hotkeys_follow_config_and_explorer_state() {
         (Action::BarRestoreAll, MOD_WIN | MOD_SHIFT, 0x4D, (WIN_MIN, 1, 0)),
         (Action::BarMinimizeOthers, MOD_WIN, VK_HOME as u32, (WIN_MIN, 2, 0)),
     ];
-    // All 9 defaults fire when Explorer is down and defer when Explorer is up
+    // All 9 defaults belong to WinRust whether Explorer is down or running.
     for (act, mods, vk, expected) in cases {
-        assert_eq!(match_window_mgmt_hook(&t, mods, vk, false), Some(expected), "{}", act.id());
-        assert_eq!(match_window_mgmt_hook(&t, mods, vk, true), None, "{}", act.id());
+        for explorer_up in [false, true] {
+            assert_eq!(match_window_mgmt_hook(&t, mods, vk, explorer_up), Some(expected), "{}", act.id());
+        }
     }
     // Ctrl+Win+Left/Right never match (preserved for Windows virtual desktops)
     assert_eq!(match_window_mgmt_hook(&t, MOD_WIN | MOD_CONTROL, VK_LEFT as u32, false), None);
@@ -252,9 +254,11 @@ fn shell_hotkeys_follow_config_including_terminal() {
     assert_eq!(match_shell_hook(&off, MOD_WIN, b'T' as u32), None);
 
     use super::hook_match::owns_shell_hook;
-    assert!(owns_shell_hook(ShellHook::Files, false, false)); // a remapped shortcut is still ours
-    assert!(owns_shell_hook(ShellHook::Files, true, true)); // WinRust's file manager handles it
-    assert!(!owns_shell_hook(ShellHook::Files, true, false)); // default Win+E goes to Windows / Arke
+    for files_default in [false, true] {
+        for has_file_manager in [false, true] {
+            assert!(owns_shell_hook(ShellHook::Files, files_default, has_file_manager));
+        }
+    }
     assert!(owns_shell_hook(ShellHook::Desktop, true, false));
     assert!(owns_shell_hook(ShellHook::Terminal, true, false));
 }
