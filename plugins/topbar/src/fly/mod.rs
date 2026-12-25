@@ -116,6 +116,7 @@ enum Act {
     NoteOpen(u32), // read it in full (#339)
     NoteClear,
     App(usize), // index into the filtered list
+    StartLetter(usize), // fixed first-letter navigation rail of the grouped All list
     PinItem(usize), // top-level Pinned Start App or Pinned Group index
     PinGroupBackdrop, // dimmed area behind an open Pinned Group card
     PinGroupCard, // empty area inside an open Pinned Group card
@@ -239,6 +240,18 @@ pub(crate) fn current_hwnd() -> Option<HWND> {
 pub(super) unsafe fn invalidate() {
     let h = FH.get();
     if !h.is_null() { InvalidateRect(h, null(), 0); }
+}
+
+/// Shared Start preferences changed in rust-settings (or topbar's own settings): reread immediately, clamp the open
+/// panel's scroll range to the new content and repaint without closing it or disturbing the search query.
+pub(super) unsafe fn start_preferences_changed() {
+    crate::start_prefs::reload();
+    if is_open(Kind::Start) && !crate::mac() {
+        clear_tile_glide();
+        OVER.set(None);
+        clamp_start_scroll(size(Kind::Start).0);
+        invalidate();
+    }
 }
 
 pub(crate) fn clear_windows_recent() { start::clear_windows_recent(); }

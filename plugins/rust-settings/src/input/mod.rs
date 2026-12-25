@@ -142,6 +142,7 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
                 set_winrust_notify_only(!on);
             }
         }
+        Op::StartList | Op::StartGroups | Op::StartGpu => startmenu_rows::toggle(op, _hwnd),
         _ => {}
     }
 }

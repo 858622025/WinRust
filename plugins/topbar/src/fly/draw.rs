@@ -102,6 +102,7 @@ thread_local! { static CANVAS: RefCell<crate::surface::Surface> = RefCell::defau
 pub(super) fn release_canvas() { CANVAS.take(); forget_moving(); }
 pub(super) unsafe fn paint(hw: HWND, k: Kind) {
     let _t = crate::liquid::Span::new("panel-frame");
+    let t_paint = std::time::Instant::now();
     let mut ps: PAINTSTRUCT = zeroed();
     let wdc = BeginPaint(hw, &mut ps);
     let mut cr: RECT = zeroed();
@@ -137,6 +138,7 @@ pub(super) unsafe fn paint(hw: HWND, k: Kind) {
         winrust_common::style::backdrop(dc, inset(cr, 1), sc(100) as f32 / 100.0); // the style's pattern; glass has its own surface
     }
     drop(_pb);
+    let t_base = t_paint.elapsed().as_micros() as u64;
     let _pc = crate::liquid::Span::new("  p-content");
     SetBkMode(dc, TRANSPARENT as i32);
     let (face, gface) = (ui_face(), winrust_common::style::icon_face());
@@ -164,15 +166,17 @@ pub(super) unsafe fn paint(hw: HWND, k: Kind) {
         Kind::Tools => paint_tools(dc, w, h, f_glyph),
         Kind::Start if style() == i18n::style::Style::Win7 => paint_start_win7(dc, k, w, h, f_txt, f_small, f_glyph, f_semi, f_title),
         Kind::Start if crate::mac() => mac_start(dc, w, h, &hot, [f_txt, f_small, f_glyph, f_gs, f_semi]),
-        Kind::Start => paint_start(dc, k, w, h, f_txt, f_small, f_glyph, f_semi, f_title, f_label),
+        Kind::Start => paint_start(dc, bits, k, w, h, f_txt, f_small, f_glyph, f_semi, f_title, f_label),
     }
 
     drop(_pc);
+    let t_content = t_paint.elapsed().as_micros() as u64;
     if style().glass() {
         crate::liquid::present(hw, dc, bits, cr.right, cr.bottom);
     } else {
         BitBlt(wdc, 0, 0, cr.right, cr.bottom, dc, 0, 0, SRCCOPY);
     }
+    let t_present = t_paint.elapsed().as_micros() as u64;
     SelectObject(dc, of);
     RestoreDC(dc, clean);
     CANVAS.set(canvas);
@@ -182,6 +186,10 @@ pub(super) unsafe fn paint(hw: HWND, k: Kind) {
         KillTimer(hw, 2);
     }
     EndPaint(hw, &ps);
+    if matches!(k, Kind::Start) {
+        // diagnostics: per-paint duration and the gap to the previous Start paint (frames per second while scrolling)
+        crate::gpu_panel::paint_done(t_paint.elapsed().as_micros() as u64, crate::gpu_panel::enabled(), t_base, t_content - t_base, t_present - t_content);
+    }
 }
 
 /// The section captions of the open menu (a jump list's "Tasks", "Recently closed"): small dim text over their rows, a

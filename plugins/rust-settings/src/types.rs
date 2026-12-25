@@ -115,6 +115,9 @@ pub(crate) enum Op {
     HotPass, // asks for the hotspot's password
     UiLang, // the language of every WinRust program
     Look(u8), // a setting of the WinRust bar, see look.rs
+    StartList,
+    StartGroups,
+    StartGpu, // the GPU-accelerated Start list, on by default
     WinRustAutoUpdate, // turns WinRust's scheduled auto-update on/off
     WinRustNotifyOnly, // switch between silent auto-install and notify-before-install
     LiveScreen, // which display the video rows below act on

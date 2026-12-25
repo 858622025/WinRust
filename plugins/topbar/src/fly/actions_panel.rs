@@ -88,6 +88,16 @@ pub(super) unsafe fn run_panel_act(a: Act, rect: RECT, x: i32) {
                 close();
             }
         }
+        Act::StartLetter(i) => {
+            let layout = start_layout(size(Kind::Start).0);
+            let max_y = max_scroll_y(layout.content_h);
+            if let Some(target) = rail_jump_target(&layout.rail, i, max_y) {
+                SCROLL_Y.set(target);
+                clear_tile_glide();
+                BUSY.set(true); // next animation frame paints the new offset and refreshes the active letter
+                InvalidateRect(FH.get(), null(), 0);
+            }
+        }
         Act::Fav(ai) => {
             let Some(app) = APPS.lock().unwrap().get(ai).cloned() else { return };
             if app.is_store {

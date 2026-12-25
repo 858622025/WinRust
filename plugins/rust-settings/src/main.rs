@@ -50,6 +50,7 @@ mod wu;
 mod labels;
 mod live;
 mod look;
+mod startmenu_rows; // Start menu appearance switches on Personalization
 mod rows;
 mod security;
 mod sidebar;

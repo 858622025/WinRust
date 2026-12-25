@@ -134,15 +134,23 @@ pub(super) struct StartLayout {
     pub(super) horizontal_recent: bool,
     pub(super) app_count: usize,
     pub(super) all_grid: bool,
+    pub(super) grouped_grid: bool,
+    pub(super) rail: Vec<StartRailItem>,
 }
 
 
 mod drag;
 mod drag_drop;
+mod grouped;
 mod group;
 mod layout;
 mod nav;
+mod rail;
 mod rename;
+
+use grouped::{grouped_grid_nodes, list_row_left};
+use rail::{rail_geometry, RAIL_RESERVED};
+pub(in crate::fly) use rail::{active_rail, rail_jump_target, StartRailItem};
 
 pub(in crate::fly) use layout::{visible_pin_count, clamp_start_scroll, clip_to_vp, max_scroll_y, start_layout, start_node_rect, start_vp_bottom};
 pub(in crate::fly) use nav::{activate_start_sel, app_name_for_path, launch_path, move_start_sel, open_pin_group_at};
