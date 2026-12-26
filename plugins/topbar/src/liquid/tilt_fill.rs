@@ -29,13 +29,7 @@ pub(super) fn forget_tilt(hwnd: HWND) {
 
 /// Drops the cached tilt frame buffer when leaving glass mode.
 pub(super) fn clear_tilt() {
-    TILT.with_borrow_mut(|t| {
-        t.hwnd = 0;
-        t.k = 0.0;
-        t.frame = Vec::new();
-        t.w = 0;
-        t.h = 0;
-    });
+    TILT.with_borrow_mut(HashMap::clear);
 }
 
 /// The dock lies down (`k` towards 1) or stands up (towards 0), turning on its lower edge. The frame on screen is

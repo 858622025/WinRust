@@ -17,7 +17,7 @@ pub(super) unsafe fn release_buffers() {
 pub(super) unsafe fn destroy_window(hwnd: HWND) {
     KillTimer(hwnd, 1);
     KillTimer(hwnd, 2);
-    liquid::aside(null_mut());
+    liquid::aside(hwnd, false);
     ST.with_borrow_mut(|s| {
         s.hwnd = null_mut();
         s.glass = false;

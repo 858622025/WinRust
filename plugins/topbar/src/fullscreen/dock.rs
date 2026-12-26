@@ -108,7 +108,7 @@ pub(crate) unsafe fn toggle_bar_reveal(hwnd: HWND) {
     let show = !BAR_REVEAL.get();
     BAR_REVEAL.set(show);
     if !show {
-        DESK_T.set(0);
+        AUTOHIDE.set(AutoHideState::new()); // the pop-up is dismissed: it hides again after the usual delay
     }
     fs_update(hwnd);
     if show {

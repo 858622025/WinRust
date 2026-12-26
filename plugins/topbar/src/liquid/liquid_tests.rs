@@ -1,7 +1,7 @@
 use super::*;
 use super::capture::{ASIDE, Area, AsideSet, CACHE, bar_capture_area, take_look};
 use super::fade::{Cache, fade_frame_with};
-use super::tilt_fill::{TILT, tilted};
+use super::tilt_fill::{TILT, Tilt, tilted};
 use super::gpu::{FAILS, PAUSED, READY, STATE, TX, stop_worker};
 
 
@@ -279,13 +279,7 @@ fn oxid_teardown_releases_gpu_cache_and_tilt_and_reenters_cleanly() {
     let mut px = vec![0xFF11_2233u32; 8 * 4];
     let id = 0x7788usize as HWND;
     unsafe { base(id, px.as_mut_ptr(), 8, 4, 0, Mat::Label, false) };
-    TILT.with_borrow_mut(|t| {
-        t.hwnd = id as isize;
-        t.k = 0.5;
-        t.frame = vec![0xFF44_5566; 32];
-        t.w = 8;
-        t.h = 4;
-    });
+    TILT.with_borrow_mut(|m| m.insert(id as isize, Tilt { k: 0.5, frame: vec![0xFF44_5566; 32], w: 8, h: 4 }));
 
     // Disabling liquid glass while staying in glass style drops only the GPU worker, keeping surface caches.
     stop_worker();
@@ -306,7 +300,7 @@ fn oxid_teardown_releases_gpu_cache_and_tilt_and_reenters_cleanly() {
     assert_eq!(STATE.load(Relaxed), 0);
     assert!(!READY.load(Relaxed));
     assert!(CACHE.with_borrow(|c| c.is_empty()), "stop must clear cached glass surfaces");
-    assert!(TILT.with_borrow(|t| t.hwnd == 0 && t.k == 0.0 && t.frame.capacity() == 0), "stop must free the tilt frame buffer");
+    assert!(TILT.with_borrow(|m| m.is_empty()), "stop must free the tilt frame buffer");
 
     // Re-entering Oxid cleanly rebuilds surface cache without panicking.
     unsafe { base(id, px.as_mut_ptr(), 8, 4, 0, Mat::Label, false) };

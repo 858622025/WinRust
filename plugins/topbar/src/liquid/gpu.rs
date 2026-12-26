@@ -1,7 +1,5 @@
 //! Background headless GPU worker thread for Liquid Glass rendering.
-
 use super::*;
-
 pub(super) struct Job {
     /// The surface it is for: painted again when the answer is there.
     pub(super) hwnd: isize,
@@ -16,7 +14,6 @@ pub(super) struct Job {
     pub(super) clarity: f32,
     pub(super) light: bool,
 }
-
 pub(super) static TX: Mutex<Option<SyncSender<(Job, SyncSender<Vec<u8>>)>>> = Mutex::new(None);
 /// Which worker the statics below speak for: `stop` moves it on, so that a retiring one leaves them alone.
 static EPOCH: AtomicU32 = AtomicU32::new(0);
@@ -27,7 +24,6 @@ pub(super) static READY: AtomicBool = AtomicBool::new(false);
 pub(super) static STATE: AtomicU8 = AtomicU8::new(0);
 pub(super) static FAILS: AtomicU32 = AtomicU32::new(0); // ms waited in a row for renders the GPU did not answer
 pub(super) static PAUSED: AtomicU64 = AtomicU64::new(0); // plain surfaces until this moment, ms
-
 /// Starts the GPU worker in the background (it takes seconds on a cold start). Safe to call often.
 pub(crate) fn warm() {
     if unsafe { crate::now_ms() } < PAUSED.load(Relaxed) {
@@ -151,7 +147,6 @@ pub(crate) fn warm() {
         }
     });
 }
-
 /// The graphics cards of this machine, without the software one Windows always has.
 unsafe fn cards() -> usize {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
@@ -161,7 +156,6 @@ unsafe fn cards() -> usize {
         .filter(|a| unsafe { a.GetDesc1() }.is_ok_and(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0))
         .count()
 }
-
 /// Stops only the GPU worker thread so its device and render targets drop; `warm` starts a new one.
 pub(crate) fn stop_worker() {
     let mut slot = TX.lock().unwrap_or_else(|e| e.into_inner());
