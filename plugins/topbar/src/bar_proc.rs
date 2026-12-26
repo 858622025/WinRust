@@ -251,7 +251,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         WM_DESTROY => {
             snapview::stop();
             tiler::close(); dim::shutdown(hwnd); // the tiled windows go back where they were
-            lang::stop();
+            lang::stop(); desk_icons::reset();
             drop_target::uninstall(hwnd);
             let mut ab: APPBARDATA = zeroed();
             ab.cbSize = size_of::<APPBARDATA>() as u32;
