@@ -236,9 +236,7 @@ pub fn has_text_input() -> bool {
     matches!(FLY.get(), Some(Kind::Start)) || FLY.get() == Some(Kind::Wifi) && PASS.with_borrow(|pass| pass.is_some())
 }
 
-pub fn any_open() -> bool {
-    FLY.get().is_some()
-}
+pub fn any_open() -> bool { FLY.get().is_some() }
 
 /// A flyout is open on the monitor `m`: it keeps the bar there, and only that one.
 pub(crate) unsafe fn open_on(m: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> bool {
