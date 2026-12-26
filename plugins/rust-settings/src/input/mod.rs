@@ -165,6 +165,17 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
         }
         Op::BarFlag(id) => topbar_opts::toggle_flag(id),
         Op::StartList | Op::StartGroups | Op::StartGpu => startmenu_rows::toggle(op, _hwnd),
+        Op::Terminal => {
+            use winrust_common::terminal;
+            let done = if terminal::enabled() {
+                terminal::disable()
+            } else {
+                std::env::current_exe().and_then(|exe| terminal::enable(&exe.to_string_lossy()))
+            };
+            if let Err(e) = done {
+                note(e.to_string());
+            }
+        }
         Op::Aurora => {
             if let Err(e) = glass::set_aurora_enabled(!glass::aurora_enabled()) {
                 note(e.to_string());

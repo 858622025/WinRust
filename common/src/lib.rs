@@ -63,6 +63,7 @@ pub mod startup;
 pub mod store;
 pub mod style;
 pub mod tables;
+pub mod terminal;
 pub mod touch;
 pub mod tweaks;
 pub mod usage;
