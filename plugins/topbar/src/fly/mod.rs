@@ -6,6 +6,7 @@ mod start_pins_ui;
 mod radio;
 mod bt;
 mod cal_keys;
+mod cal_wheel;
 mod calendar;
 mod quick_time;
 mod tiles;
