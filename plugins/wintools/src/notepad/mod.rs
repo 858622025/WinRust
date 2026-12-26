@@ -7,6 +7,7 @@ mod codec;
 mod context;
 mod conflict;
 mod face;
+mod format;
 mod moves;
 mod place;
 mod print;
