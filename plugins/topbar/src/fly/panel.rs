@@ -39,6 +39,11 @@ pub(super) fn close_with(glass: bool, motion_enabled: bool) {
         return;
     }
     unsafe {
+        if let Some(bar) = crate::second::bars().into_iter().map(|(b, _)| b).find(|&b| MonitorFromWindow(b, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) {
+            crate::second::keep_bar_awake(bar);
+        } else {
+            crate::fullscreen::keep_bar_awake();
+        }
         // closed mid-drag (it lost the focus with the button held): the release never comes here, so the slider
         // would stay grabbed and the next click in a later flyout would end it (with the volume sound)
         if DRAG.replace(0) != 0 && GetCapture() == h {
