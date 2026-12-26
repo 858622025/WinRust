@@ -98,7 +98,16 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         return 0;
     }
     if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
-        if hw == FH.get() || FH.get().is_null() {
+        if hw == FH.get() {
+            FH.set(null_mut()); RECLAIM_TRIES.set(0);
+            START_HW.store(0, Release); READ_TARGET.store(0, Relaxed);
+            match FLY.replace(None) {
+                Some(Kind::Start) => start_changed(),
+                Some(Kind::Menu) => { MPICK.take(); }
+                _ => {}
+            }
+            unfocused_unwatch();
+        } else if FH.get().is_null() {
             unfocused_unwatch();
         }
         if FLY_HW.load(Acquire) == hw as isize {
@@ -201,7 +210,8 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             // down: keep Start open so the drop can land on it, and close once the button is up (timer 6).
             if defer_close_for_drag(hw, k) {
                 return 0;
-            } else if crate::run::suppressing_stock_start()
+            } else if k == Kind::Start
+                && crate::run::suppressing_stock_start()
                 && (crate::run::is_stock_start(GetForegroundWindow()) || now_ms().saturating_sub(T0.get()) < 200)
             {
                 RECLAIM_TRIES.set(8);

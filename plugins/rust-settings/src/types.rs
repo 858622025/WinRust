@@ -11,8 +11,8 @@ pub(crate) enum Row {
     Progress(String, u8),
     /// A click does `Op`; the value shown is read live.
     Cycle(String, fn() -> String, Op),
-    /// The volume of the speakers, the microphone or one app, or the display's brightness.
-    Slider(String, Dial),
+    /// Volume (speakers, microphone, one app) or brightness; an app slider also has its icon (file, index).
+    Slider(String, Dial, Option<(String, i32)>),
     /// A row that does `Cmd` on a click; the value is shown dim on the right.
     Item(String, String, Cmd),
     /// One of the four slots of the display-arrangement picture; every slot draws its own quarter of it.
@@ -125,7 +125,7 @@ pub(crate) enum Op {
     BarFlag(u8), StartList, StartGroups, StartGpu, // topbar flag; Start list, letter groups, GPU list
     WinRustAutoUpdate, // turns WinRust's scheduled auto-update on/off
     WinRustNotifyOnly, // switch between silent auto-install and notify-before-install
-    PictureScreen, LiveScreen, // which display "Choose a picture…" and the video rows act on
+    PictureScreen, PictureFit, LiveScreen, // which display "Choose a picture…", its fit mode, and the video rows act on
     LiveVolume,
     LiveSpeed,
     LiveFit,
@@ -186,7 +186,7 @@ pub(crate) enum Cmd {
     /// Defender's command line tool with these arguments.
     Defender(&'static [&'static str]),
     /// Opens a Windows Security (`windowsdefender://`) page directly.
-    DefenderUri(&'static str),
+    DefenderUri(&'static str), ThemesPage, // Themes: Windows Settings' Themes page
     /// Asks for a folder and scans it.
     ScanFolder,
     /// Takes this file out of quarantine.

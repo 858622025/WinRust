@@ -41,10 +41,11 @@ mod wnd_mouse;
 mod tests;
 use actions::*;
 use actions::launch; // ours, not the bar's of the same name
+use actions_panel::launch_from_start;
 use hover::*;
 use layout::*;
 use open::*;
-pub(crate) use open::preview_start_settings;
+pub(crate) use open::{move_over_second_pill, preview_start_settings};
 use panel::*;
 use pos::*;
 use pos::ORDER; // ours, not the bar's of the same name
@@ -54,7 +55,7 @@ use wheel::*;
 use wnd::{proc, unfocused_unwatch, unfocused_watch};
 pub(crate) use wnd::{on_external_foreground, open_window};
 pub use panel::{close, close_now, init, preview_start, toggle, toggle_click};
-pub(crate) use panel::{move_over_pill, preview_type, toggle_month, typed};
+pub(crate) use panel::{move_over_pill, preview_type, sweep_ghost, toggle_month, typed};
 pub(crate) use pos::{move_menu, move_to_bar};
 pub use state::{MItem, sleep_now};
 pub(crate) use state::{active_hwnd, menu_row_h, menu_width};
@@ -118,7 +119,7 @@ enum Act {
     CalPrev,
     CalNext,
     CalToday,
-    CalDay(i32), // a day of the shown month: the reminders below are for it
+    CalDay(i32), // a day counted from the shown month's 1st, the grey days around it too: the reminders below are for it
     RemEvery, // the reminder being typed: once, every day, week or month
     RemAdd,
     RemTime(Option<usize>), // clock button, or one of its presets
@@ -294,6 +295,6 @@ pub fn note(s: &str) {
 
 /// Shared by the projection tile and Win+P.
 pub(super) unsafe fn project() {
-    close();
+    AllowSetForegroundWindow(u32::MAX); close_now();
     let _ = std::process::Command::new("DisplaySwitch.exe").spawn();
 }
