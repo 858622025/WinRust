@@ -3,6 +3,7 @@
 use crate::{gui::*, regsearch::Search};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::cell::{Cell, RefCell};
+use windows_sys::Win32::System::Registry::KEY_QUERY_VALUE;
 use winrust_common::{reg, t};
 
 mod address;
@@ -12,7 +13,7 @@ mod ops;
 mod value;
 
 use ops::{delete, edit_value, export, import, new_key, new_value, rename};
-use value::{ROOTS, kind, listed, readable, same_name, show};
+use value::{ROOTS, UNSET, kind, listed, readable, same_name, show};
 
 thread_local! {
     pub(super) static TREE: Cell<isize> = const { Cell::new(0) };
@@ -75,8 +76,11 @@ pub(super) fn show_values() {
     clear(list_h());
     let mut v = if item == 0 { vec![] } else { reg::values(&readable(&path)) };
     v.sort_by_key(|v| v.0.to_lowercase());
+    if item != 0 && v.first().is_none_or(|v| !v.0.is_empty()) && value::open(&path, KEY_QUERY_VALUE).is_ok() {
+        v.insert(0, (String::new(), UNSET, vec![])); // every key has a default value, set or not
+    }
     for (name, ty, data) in &v {
-        let shown = listed(*ty, data);
+        let shown = if *ty == UNSET { t!("(значение не присвоено)", "(value not set)", ar: "(لم يتم تعيين القيمة)", ja: "(値の設定なし)", pt: "(valor não definido)", zh: "(数值未设置)", es: "(valor no establecido)", de: "(Wert nicht festgelegt)", fr: "(valeur non définie)", tr: "(değer atanmamış)", tw: "(值未設定)", uk: "(значення не встановлено)").to_string() } else { listed(*ty, data) };
         row(list_h(), &[if name.is_empty() { t!("(по умолчанию)", "(Default)", ar: "(افتراضي)", tw: "(預設值)", uk: "(за замовчуванням)", es: "(Predeterminado)", fr: "(par défaut)", de: "(Standard)", tr: "(Varsayılan)") } else { name }, kind(*ty), &shown]);
     }
     SHOWN.set(v);
