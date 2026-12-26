@@ -26,6 +26,7 @@ The taskbar replacement. `main.rs` declares modules, Win+X tables, and `main`, w
 | `discord.rs` | Discord's unread count, read from its window title ("(3) Discord \| Friends"). Under Explorer the app's own ove |
 | `emoji.rs` | Win+. / Win+; without Explorer (#581): borderless Windows 11 Fluent emoji & symbol picker. Captures the foregr |
 | `emoji/recent.rs` | the emoji used last, saved for the next start of the bar. |
+| `emoji/font.rs` | leaves out the emoji that the font of this Windows does not have. |
 | `emoji_data.rs` | Generated from Unicode emoji-test.txt (fully-qualified, base emojis). |
 | `events.rs` | window events and the keyboard hook helpers. |
 | `file_manager.rs` | The old File Explorer shortcut and the default Rust shortcut are aliases only while Rust Explorer handles fold |
