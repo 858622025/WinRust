@@ -6,12 +6,10 @@ use super::*;
 pub(crate) fn decode_island_opacity(raw: u32) -> Option<u8> {
     raw.checked_sub(1).map(|v| v.min(100) as u8)
 }
-
 /// Encodes an explicit opacity (`Some(0..=100)`) or "Follow taskbar" (`None` -> `0`) for `Opt::IslandOpacity`.
 pub(crate) fn encode_island_opacity(pct: Option<u8>) -> u32 {
     pct.map_or(0, |v| v.min(100) as u32 + 1)
 }
-
 /// Resolves Dynamic Island opacity (`0..=100`) from taskbar opacity and `Opt::IslandOpacity`.
 /// Unset (`0`) keeps the legacy behavior: follows `bar_opacity` (floored at 40% so a clear bar does not hide
 /// the island), or 100% in the macOS/Oxid style. Explicit values (`1..=101`) apply verbatim in every style.
@@ -22,7 +20,6 @@ pub(crate) fn resolve_island_opacity(bar_opacity: u8, island_opt: u32, is_mac: b
         None => bar_opacity.clamp(40, 100),
     }
 }
-
 /// Converts an opacity percent (`0..=100`) to a byte alpha (`0..=255`).
 pub(crate) fn opacity_to_alpha(pct: u8) -> u8 {
     ((pct.min(100) as u32 * 255 + 50) / 100) as u8
