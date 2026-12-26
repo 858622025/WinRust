@@ -147,7 +147,6 @@ enum Act {
     Link(u8),   // a place or a tool at the right of Start (macOS style): index into START_LINKS
     Tool(i32),  // Win7 tools dropdown: the bar key of the tool (SEARCH, TASKVIEW, TRASH, GEAR)
 }
-
 struct Net {
     ssid: String, // the label shown: unique per SSID, see ssid_label
     raw: Vec<u8>, // the SSID bytes themselves: identity, and what a new profile's SSID block needs
@@ -161,13 +160,11 @@ struct Net {
     ways: Vec<Way>, // the adapters that see it and are not connected to it
     conn: Option<Conn>,
 }
-
 /// The adapter to disconnect for the Disconnect action on network `i`: only that network's adapter,
 /// never every Wi-Fi adapter (a second adapter may carry another connection, #1335).
 fn disconnect_target(nets: &[Net], i: usize) -> Option<windows_sys::core::GUID> {
     nets.get(i).map(|n| n.g)
 }
-
 struct Conn {
     ssid: String,
     raw: Vec<u8>,
@@ -177,7 +174,6 @@ struct Conn {
     tx: u32,
     phy: &'static str,
 }
-
 pub static PREVIEW: AtomicBool = AtomicBool::new(false); // `--preview`: stays open without focus
 const READS_READY: u32 = WM_APP + 1;
 const WIFI_CHANGED: u32 = WM_APP + 2;
@@ -191,7 +187,6 @@ const WM_APP_ICON: u32 = WM_APP + 20;
 const ICON_TIMER: usize = 7; // icons that finished loading are shown together, not with a repaint each
 const RECLAIM_TIMER: usize = 8; // reclaims focus from stock Start when it briefly steals activation
 const WM_APP_APPS: u32 = WM_APP + 21;
-
 /// Start's height below its app list: the gap and the power buttons.
 const START_FOOT: i32 = 112;
 const GRID_COLS: usize = 6;
