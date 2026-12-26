@@ -94,6 +94,7 @@ fn bring_running_forward(hidden: bool) -> bool {
 }
 
 fn main() {
+    winrust_common::launch::trust_env();
     if let Some(i) = winrust_common::launch::args().position(|a| a == "--net-selftest") {
         if let Some(out) = winrust_common::launch::args().nth(i + 1) {
             return net_selftest(&out);
@@ -121,7 +122,7 @@ fn main() {
             let _ = std::fs::create_dir_all(store::dir());
             let _ = std::fs::write(&tray_flag, "");
         }
-        if sys::run_elevated_task() {
+        if sys::run_elevated_task() && single::appeared(Duration::from_secs(5)) {
             return;
         }
         let _ = std::fs::remove_file(&tray_flag);
@@ -249,6 +250,8 @@ fn main() {
         search_rect: Cell::new(R::new(0, 0, 0, 0)),
         run_rect: Cell::new(R::new(0, 0, 0, 0)),
         last_tick: Cell::new(Instant::now()),
+        painted: RefCell::default(),
+        dress: Cell::default(),
         gathering: Cell::new(false),
         gathered: std::sync::mpsc::channel(),
         startup_asked: Cell::new(0),

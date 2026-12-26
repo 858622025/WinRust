@@ -23,11 +23,10 @@ pub(in crate::fly) fn visible_pin_count(query_empty: bool) -> usize {
     crate::start_pins::visible_pin_count(crate::opt(crate::Opt::NoStartPins), query_empty, pin_count)
 }
 
-/// Apps listed under an expanded Start folder shift right by half an app icon, so the folder reads as their parent.
+/// Apps listed under an expanded Start folder shift right by half a Start list icon, so the folder reads as their parent.
 fn folder_indent() -> i32 {
-    (crate::app_icon::logical(i18n::style::bar_size(), i18n::style::icon_size(), crate::opt(crate::Opt::AppIconPx)) / 2).max(1)
+    (START_LIST_ICON_PX / 2).max(1)
 }
-
 
 // Keep the six columns aligned with Pinned and the optional All grid, even for one shortcut.
 fn recent_column(w: i32, idx: usize) -> (i32, i32) {
@@ -144,7 +143,7 @@ pub(in crate::fly) fn start_layout(w: i32) -> StartLayout {
         y += START_HEADER_H;
     }
 
-    if grouped_grid {
+    let all_cols = if grouped_grid {
         let apps = lock_apps();
         let open_folder = lock_open_group().clone();
         let mut current = String::new();
@@ -159,6 +158,7 @@ pub(in crate::fly) fn start_layout(w: i32) -> StartLayout {
         nodes.append(&mut grid_nodes);
         sections.append(&mut grid_sections);
         y = end_y;
+        GRID_COLS
     } else if grid_all {
         let cw = (w - 24) / GRID_COLS as i32;
         for idx in recent_count..app_count {
@@ -174,6 +174,7 @@ pub(in crate::fly) fn start_layout(w: i32) -> StartLayout {
             });
         }
         y += (app_count - recent_count).div_ceil(GRID_COLS) as i32 * GRID_H;
+        GRID_COLS
     } else if grouped_list {
         let apps = lock_apps();
         let open_folder = lock_open_group().clone();
@@ -197,6 +198,25 @@ pub(in crate::fly) fn start_layout(w: i32) -> StartLayout {
             nodes.push(StartNode::AppRow { idx, left, top: y, right: content_w - 12, bottom: y + LIST_H, tile: false });
             y += LIST_H;
         }
+        1
+    } else if query_empty {
+        let apps = lock_apps();
+        let open_folder = lock_open_group().clone();
+        let indent = folder_indent();
+        let entries: Vec<all_list::AllListEntry<'_>> = f
+            .iter()
+            .enumerate()
+            .skip(recent_count)
+            .map(|(idx, &ai)| {
+                let (name, child) = apps
+                    .get(ai)
+                    .map_or(("", false), |app| (app.name.as_str(), is_open_folder_child(app, &open_folder)));
+                all_list::AllListEntry { idx, name, is_open_folder_child: child }
+            })
+            .collect();
+        let (next_y, cols) = all_list::layout_all_list(&entries, w, y, indent, &mut nodes);
+        y = next_y;
+        cols
     } else {
         let apps = lock_apps();
         let open_folder = lock_open_group().clone();
@@ -208,10 +228,11 @@ pub(in crate::fly) fn start_layout(w: i32) -> StartLayout {
             nodes.push(StartNode::AppRow { idx, left, top: y, right: w - 12, bottom: y + LIST_H, tile: false });
             y += LIST_H;
         }
-    }
+        1
+    };
 
     let rail = if reserve_rail { rail_geometry(w, &sections, list_y(), start_vp_h()) } else { Vec::new() };
-    StartLayout { nodes, filtered: f, content_h: y, pin_count, recent_count, horizontal_recent, app_count, all_grid: grid_all, grouped_grid, rail }
+    StartLayout { nodes, filtered: f, content_h: y, pin_count, recent_count, horizontal_recent, app_count, all_grid: grid_all, grouped_grid, rail, all_cols }
 }
 
 pub(in crate::fly) fn start_node_rect(left: i32, top: i32, right: i32, bottom: i32, scroll_y: i32) -> RECT {
@@ -371,7 +392,7 @@ mod rail_and_group_layout_tests {
     fn grouped_grid_arrow_keys_respect_headers_and_short_rows() {
         let entries: Vec<(usize, String)> = (0usize..=10).map(|i| (i, if i < 2 { "#" } else if i == 10 { "B" } else { "A" }.to_string())).collect();
         let (nodes, _, content_h) = grouped_grid_nodes(560, 0, &entries);
-        let layout = StartLayout { nodes, filtered: (0..11).collect(), content_h, pin_count: 0, recent_count: 0, horizontal_recent: false, app_count: 11, all_grid: true, grouped_grid: true, rail: Vec::new() };
+        let layout = StartLayout { nodes, filtered: (0..11).collect(), content_h, pin_count: 0, recent_count: 0, horizontal_recent: false, app_count: 11, all_grid: true, grouped_grid: true, rail: Vec::new(), all_cols: GRID_COLS };
         let left = VK_LEFT as usize;
         let right = VK_RIGHT as usize;
         let up = VK_UP as usize;

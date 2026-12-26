@@ -13,6 +13,10 @@ pub fn init(hi: HINSTANCE) {
 
 /// Starts the fade-out of the open flyout (it stays as a ghost window until the fade ends).
 pub fn close() {
+    close_with(crate::mac(), winrust_common::motion::enabled());
+}
+
+pub(super) fn close_with(glass: bool, motion_enabled: bool) {
     let h = FH.replace(null_mut());
     reset_start_wheel();
     unsafe {
@@ -27,27 +31,43 @@ pub fn close() {
     }
     START_HW.store(0, Relaxed);
     READ_TARGET.store(0, Relaxed);
+    let fade = should_fade_out(glass, motion_enabled);
     if h.is_null() {
+        if !fade {
+            unsafe { kill_ghost() };
+        }
         return;
     }
     unsafe {
-        // closed mid-drag (it lost the focus with the button held): the release never comes here, so the slider
+        if let Some(bar) = crate::second::bars().into_iter().map(|(b, _)| b).find(|&b| MonitorFromWindow(b, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) {
+            crate::second::keep_bar_awake(bar);
+        } else {
+            crate::fullscreen::keep_bar_awake();
+        }
+        // closed mid-drag (it lost the focus with the button held): the release never comes here, so the slider (or the scrollbar)
         // would stay grabbed and the next click in a later flyout would end it (with the volume sound)
-        if DRAG.replace(0) != 0 && GetCapture() == h {
+        let bar_held = start_bar::forget();
+        if (DRAG.replace(0) != 0 || bar_held) && GetCapture() == h {
             ReleaseCapture();
         }
         repaint_bar(); // the search pill drops the typed text
         kill_ghost();
-        if winrust_common::motion::enabled() {
+        if fade {
             GHOST.set((h, now_ms(), FIN.get()));
             KillTimer(h, 1);
             KillTimer(h, 2);
             winrust_common::frames::next(h, 3);
         } else {
             crate::liquid::forget(h);
-            DestroyWindow(h); // with Windows' animation effects off there is no fade-out
+            DestroyWindow(h); // glass (Oxid) and reduced-motion flyouts have no fade-out
         }
     }
+}
+
+/// Glass (Oxid) flyouts never fade in or out, so closing destroys them immediately instead of
+/// keeping a ghost window alive until a `DwmFlush`-paced timer arrives.
+pub(super) fn should_fade_out(glass: bool, motion_enabled: bool) -> bool {
+    !glass && motion_enabled
 }
 
 /// Closes without the fade (another flyout replaces it, or a fullscreen app needs the screen).
