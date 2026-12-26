@@ -2,14 +2,10 @@
 //! (split out of main.rs; shares its items through `super::*`).
 
 use super::*;
-
 pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == SNIP && matches!(wp, 0 | 1 | 3 | 6) { clip::hint::dismiss(); }
     if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP) { drop_target::bar_press(msg == WM_LBUTTONDOWN); } // a held click of our own is no file drag
-    if winrust_common::startmenu::is_changed_message(msg) {
-        fly::start_preferences_changed();
-        return 0;
-    }
+    if winrust_common::startmenu::is_changed_message(msg) { fly::start_preferences_changed(); return 0; }
     if msg == i18n::shortcuts::msg() {
         i18n::shortcuts::reload(); // the shortcut settings changed: the keyboard hook reads the cached table
         settings::invalidate();
@@ -75,6 +71,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             _ => return 0,
         }
         sync_attention(hwnd);
+        if shell_hook_checks_fullscreen(wp, lp, FS_WND.get()) { fs_update(hwnd); }
         return 0;
     }
     if msg != 0 && msg == TB_MSG.get() {
@@ -161,9 +158,8 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         0x031D => hist::on_update(hwnd), // WM_CLIPBOARDUPDATE
         hist::READ => hist::read_done(),
         NEXT_LANG => next_lang(hwnd, wp == 1),
-        TILE_WINDOWS => tile_windows(), TILER => tiler::command(wp),
-        ALT_UP if wp == 2 => alt_close(SW.with_borrow(|(_, i)| *i)),
-        ALT_UP => alt_done(wp == 1),
+        TILE_WINDOWS => tile_windows(), TILER => tiler::command(wp), HDR_DONE => quick::hdr_notice(hwnd, wp),
+        ALT_UP if wp == 2 => alt_close(SW.with_borrow(|(_, i)| *i)), ALT_UP => alt_done(wp == 1),
         VOLUME_READ => { take_volume(); repaint_if_changed(hwnd, false); }
         BRIGHTNESS_READ => popups::brightness_osd_read(hwnd, wp, lp),
         TOAST => {
@@ -229,6 +225,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             place(hwnd);
         }
         WM_DISPLAYCHANGE => {
+            snapview::invalidate_monitors();
             fly::close_now();
             liquid::refresh(hwnd);
             reset_drift_gate();
@@ -252,8 +249,9 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         }
         WM_WTSSESSION_CHANGE => session_changed(hwnd, wp as u32),
         WM_DESTROY => {
-            tiler::close(); dim::shutdown(hwnd); // the tiled windows go back where they were
-            lang::stop();
+            snapview::stop();
+            tiler::close(); dim::shutdown(hwnd); outside_click::shutdown(); // the tiled windows go back where they were
+            lang::stop(); desk_icons::reset();
             drop_target::uninstall(hwnd);
             let mut ab: APPBARDATA = zeroed();
             ab.cbSize = size_of::<APPBARDATA>() as u32;
@@ -262,7 +260,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
             let [l, t, r, b] = barmon::rect();
             set_work_area(RECT { left: l, top: t, right: r, bottom: b }); // ours: give the strip back
             second::release();
-            release_host(hwnd); touchpad::give_back();
+            release_host(hwnd); touchpad::give_back(); system_theme::restore();
             show_taskbar(OLD_STATE.get());
             forget_taskbar_state();
             rec::finish(); // a recording's file does not play until it is closed
@@ -292,6 +290,7 @@ unsafe fn reload_bar_opts(hwnd: HWND, hint: usize) {
     if diff(Opt::StartAll) { crate::shared::spawn(fly::load_apps); }
     if diff(Opt::StartRecent) && next[Opt::StartRecent as usize] == 0 { fly::clear_windows_recent(); }
     if diff(Opt::NoEmoji) && next[Opt::NoEmoji as usize] != 0 { emoji::close(); }
+    if diff(Opt::NoDeviceBattery) { devbat::on_opt_change(next[Opt::NoDeviceBattery as usize] != 0); }
     if diff(Opt::CpuWidget) || diff(Opt::MemWidget) || diff(Opt::GpuWidget) || diff(Opt::NetWidget) || diff(Opt::CompactStats) { widgets::poll(); }
     if diff(Opt::AppIconPx) { reload_icons(); }
     if hint == 1 { island::preview_size(next[Opt::IslandAlertSize as usize]); } else { island::update(); }

@@ -6,6 +6,7 @@ mod start_pins_ui;
 mod radio;
 mod bt;
 mod cal_keys;
+mod cal_wheel;
 mod calendar;
 mod quick_time;
 mod tiles;
@@ -26,7 +27,9 @@ mod layout;
 mod menu_keys;
 mod open;
 mod panel;
+mod panel_keys;
 mod pos;
+mod start_bar;
 mod state;
 mod sync;
 mod wheel;
@@ -72,7 +75,6 @@ use std::sync::{
     Condvar, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering::{Acquire, Relaxed, Release}},
 };
-
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Quick,
@@ -122,7 +124,7 @@ enum Act {
     NoteOpen(u32), // read it in full (#339)
     NoteClear,
     App(usize), // index into the filtered list
-    StartLetter(usize), // fixed first-letter navigation rail of the grouped All list
+    StartLetter(usize), StartScroll, // first-letter rail / scrollbar of Start
     PinItem(usize), // top-level Pinned Start App or Pinned Group index
     PinGroupBackdrop, // dimmed area behind an open Pinned Group card
     PinGroupCard, // empty area inside an open Pinned Group card
@@ -253,16 +255,10 @@ pub(super) unsafe fn invalidate() {
     if !h.is_null() { InvalidateRect(h, null(), 0); }
 }
 
-/// Shared Start preferences changed in rust-settings (or topbar's own settings): reread immediately, clamp the open
-/// panel's scroll range to the new content and repaint without closing it or disturbing the search query.
+/// Shared Start prefs changed in rust-settings: reload, clamp the open panel's scroll range, repaint in place.
 pub(super) unsafe fn start_preferences_changed() {
     crate::start_prefs::reload();
-    if is_open(Kind::Start) && !crate::mac() {
-        clear_tile_glide();
-        OVER.set(None);
-        clamp_start_scroll(size(Kind::Start).0);
-        invalidate();
-    }
+    if is_open(Kind::Start) && !crate::mac() { clear_tile_glide(); OVER.set(None); clamp_start_scroll(size(Kind::Start).0); invalidate(); }
 }
 
 pub(crate) fn clear_windows_recent() { start::clear_windows_recent(); }
