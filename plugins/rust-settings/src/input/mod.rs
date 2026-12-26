@@ -162,6 +162,7 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
             }
         }
         Op::BarFlag(id) => topbar_opts::toggle_flag(id),
+        Op::StartList | Op::StartGroups | Op::StartGpu => startmenu_rows::toggle(op, _hwnd),
         Op::Aurora => {
             if let Err(e) = glass::set_aurora_enabled(!glass::aurora_enabled()) {
                 note(e.to_string());
@@ -169,7 +170,6 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
                 unsafe { frame(_hwnd) };
             }
         }
-        Op::StartList | Op::StartGroups => startmenu_rows::toggle(op, _hwnd),
         _ => {}
     }
 }

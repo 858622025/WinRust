@@ -3,9 +3,11 @@
 use super::*;
 use super::start_tiles::{tile_inset, subtle_hover, draw_stack_on_outline, draw_pin_tile, draw_drag_ghost, draw_start_footer};
 use super::start_rail::draw_start_letter_rail;
+use super::start_gpu::paint_start_gpu;
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::fly::draw) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT, f_small: HFONT, f_glyph: HFONT, f_semi: HFONT, f_title: HFONT, f_label: HFONT) {
+pub(in crate::fly::draw) unsafe fn paint_start(dc: HDC, bits: *mut u32, _k: Kind, w: i32, h: i32, f_txt: HFONT, f_small: HFONT, f_glyph: HFONT, f_semi: HFONT, f_title: HFONT, f_label: HFONT) {
+    let t_ps = std::time::Instant::now();
     let card = card();
     let px = icon_px();
     let over = OVER.get();
@@ -23,36 +25,46 @@ pub(in crate::fly::draw) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32
     let pin_items = lock_pins().items.clone();
     let drop_preview = active_drag.and_then(|d| pin_drop_preview(w, d));
     let apps = lock_apps();
-    if show_start_search() && RectVisible(dc, &r(0, 0, w, start_top())) != 0 {
-        // Search bar
-        surface(dc, r(20, 20, w - 20, 56), card, sc(36));
-        SelectObject(dc, f_glyph);
-        text(dc, "\u{E721}", r(28, 20, 56, 56), pal().dim, DT_CENTER);
-        SelectObject(dc, f_txt);
-        let field = r(64, 20, w - 64, 56);
-        if !ime::paint(dc, &q, field) {
-            text(dc, t!("Введите для поиска", "Type to search apps", ja: "アプリを検索", pt: "Digite para pesquisar apps", zh: "输入以搜索应用", es: "Escribe para buscar aplicaciones", de: "Zum Suchen nach Apps tippen", fr: "Saisissez du texte pour rechercher des applications", tr: "Uygulama aramak için yazın", tw: "輸入以搜尋應用程式", uk: "Введіть для пошуку програм", ar: "اكتب للبحث في التطبيقات"), field, pal().dim, DT_LEFT);
+    let use_gpu = gpu_panel::enabled() && active_drag.is_none() && OPEN_PIN_GROUP.get().is_none() && layout.pin_count + layout.app_count > 0;
+    let gpu_ui = use_gpu && q.is_empty();
+    if !gpu_ui {
+        if show_start_search() && RectVisible(dc, &r(0, 0, w, start_top())) != 0 {
+            // Search bar
+            surface(dc, r(20, 20, w - 20, 56), card, sc(36));
+            SelectObject(dc, f_glyph);
+            text(dc, "\u{E721}", r(28, 20, 56, 56), pal().dim, DT_CENTER);
+            SelectObject(dc, f_txt);
+            let field = r(64, 20, w - 64, 56);
+            if !ime::paint(dc, &q, field) {
+                text(dc, t!("Введите для поиска", "Type to search apps", ar: "اكتب للبحث في التطبيقات", ja: "アプリを検索", pt: "Digite para pesquisar apps", zh: "输入以搜索应用", es: "Escribe para buscar aplicaciones", de: "Zum Suchen nach Apps tippen", fr: "Saisissez du texte pour rechercher des applications", tr: "Uygulama aramak için yazın", tw: "輸入以搜尋應用程式", uk: "Введіть для пошуку програм"), field, pal().dim, DT_LEFT);
+            }
+            let (kr, ka) = (r(w - 58, 24, w - 26, 52), Act::Keyboard);
+            g(ka, kr, card, mix(card, pal().text, 0.1), sc(14));
+            SelectObject(dc, f_glyph);
+            text(dc, "\u{E765}", kr, if hot(ka) { pal().text } else { pal().dim }, DT_CENTER);
+            SelectObject(dc, f_txt);
         }
-        let (kr, ka) = (r(w - 58, 24, w - 26, 52), Act::Keyboard);
-        g(ka, kr, card, mix(card, pal().text, 0.1), sc(14));
-        SelectObject(dc, f_glyph);
-        text(dc, "\u{E765}", kr, if hot(ka) { pal().text } else { pal().dim }, DT_CENTER);
-        SelectObject(dc, f_txt);
+        // Optional mod store banner
+        if store_on() && RectVisible(dc, &r(20, start_top(), w - 20, start_top() + 52)) != 0 {
+            let (sr, sa) = (r(20, start_top(), w - 20, start_top() + 52), Act::Store);
+            let tint = mix(card, pal().accent, 0.16);
+            g(sa, sr, tint, mix(tint, pal().accent, 0.12), sc(12));
+            fill(dc, RECT { left: sr.left, top: sr.top + sc(12), right: sr.left + sc(3), bottom: sr.bottom - sc(12) }, pal().accent, sc(3));
+            SelectObject(dc, f_glyph);
+            text(dc, "\u{E719}", RECT { left: sr.left + sc(14), right: sr.left + sc(46), ..sr }, pal().accent, DT_CENTER);
+            SelectObject(dc, f_txt);
+            text(dc, t!("Магазин модов", "Mod store", ar: "متجر الإضافات", ja: "MOD ストア", pt: "Loja de mods", zh: "模组商店", es: "Tienda de mods", de: "Mod-Store", fr: "Boutique de mods", tr: "Mod mağazası", tw: "模組商店", uk: "Магазин модів"), RECT { left: sr.left + sc(56), top: sr.top + sc(6), right: sr.right - sc(40), bottom: sr.top + sc(28) }, pal().text, DT_LEFT);
+            SelectObject(dc, f_small);
+            text(dc, t!("Фишки от сообщества, проверенные модератором", "Features from the community, checked by a moderator", ar: "ميزات من المجتمع، فحصها مشرف", ja: "コミュニティ製の機能、モデレーター確認済み", pt: "Recursos da comunidade, verificados por um moderador", zh: "社区制作的功能，经审核员审核", es: "Funciones de la comunidad, revisadas por un moderador", de: "Funktionen aus der Community, von einem Moderator geprüft", fr: "Fonctionnalités proposées par la communauté et vérifiées par un modérateur", tr: "Topluluk özellikleri, moderatör kontrolünden geçmiş", tw: "社群製作的功能，經審核員審查", uk: "Фішки від спільноти, перевірені модератором"), RECT { left: sr.left + sc(56), top: sr.top + sc(27), right: sr.right - sc(40), bottom: sr.bottom - sc(6) }, pal().dim, DT_LEFT);
+            SelectObject(dc, f_txt);
+            text(dc, "›", RECT { left: sr.right - sc(36), right: sr.right - sc(12), ..sr }, pal().dim, DT_CENTER);
+        }
     }
-    // Optional mod store banner
-    if store_on() && RectVisible(dc, &r(20, start_top(), w - 20, start_top() + 52)) != 0 {
-        let (sr, sa) = (r(20, start_top(), w - 20, start_top() + 52), Act::Store);
-        let tint = mix(card, pal().accent, 0.16);
-        g(sa, sr, tint, mix(tint, pal().accent, 0.12), sc(12));
-        fill(dc, RECT { left: sr.left, top: sr.top + sc(12), right: sr.left + sc(3), bottom: sr.bottom - sc(12) }, pal().accent, sc(3));
-        SelectObject(dc, f_glyph);
-        text(dc, "\u{E719}", RECT { left: sr.left + sc(14), right: sr.left + sc(46), ..sr }, pal().accent, DT_CENTER);
-        SelectObject(dc, f_txt);
-        text(dc, t!("Магазин модов", "Mod store", ar: "متجر الإضافات", ja: "MOD ストア", pt: "Loja de mods", zh: "模组商店", es: "Tienda de mods", de: "Mod-Store", fr: "Boutique de mods", tr: "Mod mağazası", tw: "模組商店", uk: "Магазин модів"), RECT { left: sr.left + sc(56), top: sr.top + sc(6), right: sr.right - sc(40), bottom: sr.top + sc(28) }, pal().text, DT_LEFT);
-        SelectObject(dc, f_small);
-        text(dc, t!("Фишки от сообщества, проверенные модератором", "Features from the community, checked by a moderator", ar: "ميزات من المجتمع، فحصها مشرف", ja: "コミュニティ製の機能、モデレーター確認済み", pt: "Recursos da comunidade, verificados por um moderador", zh: "社区制作的功能，经审核员审核", es: "Funciones de la comunidad, revisadas por un moderador", de: "Funktionen aus der Community, von einem Moderator geprüft", fr: "Fonctionnalités proposées par la communauté et vérifiées par un modérateur", tr: "Topluluk özellikleri, moderatör kontrolünden geçmiş", tw: "社群製作的功能，經審核員審查", uk: "Фішки від спільноти, перевірені модератором"), RECT { left: sr.left + sc(56), top: sr.top + sc(27), right: sr.right - sc(40), bottom: sr.bottom - sc(6) }, pal().dim, DT_LEFT);
-        SelectObject(dc, f_txt);
-        text(dc, "›", RECT { left: sr.right - sc(36), right: sr.right - sc(12), ..sr }, pal().dim, DT_CENTER);
+    if use_gpu {
+        if paint_start_gpu(dc, bits, w, h, &layout, &apps, &pin_items, sy, card, f_glyph, f_small, over, t_ps) {
+            return;
+        }
+        gpu_panel::gpu_log("draw returned false: gdi fallback");
     }
     let chosen = CHOSEN.get();
     let saved = SaveDC(dc);
