@@ -386,10 +386,10 @@ mod tests {
     #[test]
     fn hide_slide_choice_id_is_unique_and_cleared_on_reset() {
         use std::collections::HashSet;
-        let (list, sel) = choices(28);
+        let (list, sel) = choices(29);
         assert_eq!(list, ["Обычная", "Быстрая", "Выкл."]);
         assert!(sel.is_some_and(|i| i < 3));
-        // Choice 28 must not collide with any other BarOpt choice ID in sections, editors, or enhancements.
+        // Choice 29 must not collide with any other BarOpt choice ID in sections, editors, or enhancements.
         let mut seen = HashSet::new();
         for view in [cards::TopbarView::Island, cards::TopbarView::Position, cards::TopbarView::Buttons, cards::TopbarView::Windows, cards::TopbarView::Shots, cards::TopbarView::Clock, cards::TopbarView::More, cards::TopbarView::Enhancements] {
             for row in sections::rows_for(view) {
@@ -399,7 +399,7 @@ mod tests {
                 }
             }
         }
-        assert!(editors::extra_choices(28).is_none());
+        assert!(editors::extra_choices(29).is_none());
         assert!(include_str!("editors.rs").contains("\"topbar-hide-slide.txt\""));
     }
 }

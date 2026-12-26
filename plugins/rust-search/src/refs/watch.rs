@@ -30,7 +30,7 @@ pub(crate) fn parse_notify(buf: &[u8]) -> Vec<Change> {
         let next_off = u32::from_le_bytes(buf[off..off + 4].try_into().unwrap()) as usize;
         let action = u32::from_le_bytes(buf[off + 4..off + 8].try_into().unwrap());
         let name_bytes = u32::from_le_bytes(buf[off + 8..off + 12].try_into().unwrap()) as usize;
-        if name_bytes == 0 || name_bytes % 2 != 0 { break; }
+        if name_bytes == 0 || !name_bytes.is_multiple_of(2) { break; }
         let Some(name_end) = off.checked_add(12).and_then(|s| s.checked_add(name_bytes)) else { break };
         if name_end > buf.len() { break; }
         if next_off != 0 && (next_off < 12 + name_bytes || next_off > buf.len() - off) { break; }

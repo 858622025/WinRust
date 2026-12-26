@@ -8,7 +8,6 @@ use std::{
 };
 use store::Rule;
 use sysinfo::{CpuRefreshKind, Networks, System};
-
 mod assess;
 mod cpu;
 mod gather;
