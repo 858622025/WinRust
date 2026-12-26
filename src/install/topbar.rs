@@ -150,6 +150,7 @@ pub(crate) fn bar_uninstall() -> Result<(), String> {
     let _ = crate::task::delete("reshell");
     let _ = run("taskkill", &["/f", "/im", "reshell.exe"]);
     let _ = run("taskkill", &["/f", "/im", "topbar.exe"]);
+    winrust_common::calm::wake_all(); // the bar was the one to wake the programs it had slowed
     let _ = run("taskkill", &["/f", "/im", "oxid-settings.exe"]);
     let _ = run("taskkill", &["/f", "/im", "rusty-lyrics.exe"]);
     let _ = run("taskkill", &["/f", "/im", "view-bar-spotify.exe"]);
