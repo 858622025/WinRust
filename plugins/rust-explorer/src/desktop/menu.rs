@@ -313,10 +313,10 @@ mod tests {
             45, 46, 47, 48, 49, 57, 58, 60, 61, 62, 63, 64, 65, 66, 90, 91,
         ];
         for &id in bg_ids {
-            assert!(!viewmode::owns_id(id), "bg_menu id {id} collides with viewmode");
+            assert!(!(viewmode::FIRST..=viewmode::CHECKS).contains(&id), "bg_menu id {id} collides with viewmode");
             assert!(!(ownstyle::FIRST..=ownstyle::LAST).contains(&id), "bg_menu id {id} collides with ownstyle");
         }
-        assert!(viewmode::owns_id(viewmode::ICONS_ONLY));
+        assert!((viewmode::FIRST..=viewmode::CHECKS).contains(&viewmode::ICONS_ONLY));
         assert!(!(ownstyle::FIRST..=ownstyle::LAST).contains(&viewmode::ICONS_ONLY));
     }
 }
