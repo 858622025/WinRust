@@ -85,6 +85,9 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
                 InvalidateRect(hw, null(), 0);
                 return 0;
             }
+            if k == Kind::Start && start_letters_active() && !matches!(hit, Some((_, Act::JumpLetter(_)))) {
+                close_start_letters(); // a click beside the letter grid closes it
+            }
             if CTX.with_borrow(|c| c.is_some()) && !matches!(hit, Some((_, Act::Ctx(_)))) {
                 CTX.set(None); // a click beside the open menu only closes it
             } else if let Some((rc, a)) = hit {
@@ -98,15 +101,8 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
                     if crate::start_win7() {
                         run_act(a, rc, x);
                     } else {
-                        PIN_DRAG.set(Some(PinDrag { src: PinDragSrc::Top(idx), down: (x, y), cur: (x, y), active: false, dirty: false }));
+                        run_act(a, rc, x);
                     }
-                } else if let Act::PinGroupMember(member) = a {
-                    commit_group_rename(hw);
-                    if let Some(og) = OPEN_PIN_GROUP.get() {
-                        PIN_DRAG.set(Some(PinDrag { src: PinDragSrc::Member { group: og.idx, member }, down: (x, y), cur: (x, y), active: false, dirty: false }));
-                    }
-                } else {
-                    run_act(a, rc, x);
                 }
             } else if k == Kind::Start && GetActiveWindow() == hw && GetFocus().is_null() {
                 // Search is painted by Start itself. No edit control takes focus when the user clicks the field.
@@ -157,6 +153,7 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
                     let i = if let Some((_, Act::Net(i) | Act::NetOff(i))) = act_at(k, x, y) { i } else { NETS.with_borrow(|n| n.iter().position(|n| n.connected)).unwrap_or(0) };
                     open_ctx(i, x, y);
                 }
+                (Kind::Start, _) if start_letters_active() => { close_start_letters(); }
                 _ => {}
             }
             InvalidateRect(hw, null(), 0);
@@ -261,6 +258,8 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
                     if changed { InvalidateRect(hw, null(), 0); }
                     return 0;
                 }
+            } else if start_letters_active() {
+                return 0;
             } else if let Some(dy) = winrust_common::touch::vertical_pan_logical(hw, lp, crate::sc(96).max(96) as u32) {
                 if dy != 0 {
                     let max_y = max_scroll_y(start_layout(size(Kind::Start).0).content_h);

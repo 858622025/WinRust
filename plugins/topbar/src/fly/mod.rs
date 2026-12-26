@@ -130,6 +130,8 @@ enum Act {
     NoteClear,
     App(usize), // index into the filtered list
     StartScroll, // the strip of Start's scrollbar
+    LetterHeader(usize), // clickable Start All-apps letter header: opens the letter-jump grid
+    JumpLetter(usize), // enabled cell in the Start letter-jump grid
     PinItem(usize), // top-level Pinned Start App or Pinned Group index
     PinGroupBackdrop, // dimmed area behind an open Pinned Group card
     PinGroupCard, // empty area inside an open Pinned Group card
@@ -270,6 +272,7 @@ pub(crate) fn clear_windows_recent() { start::clear_windows_recent(); }
 pub(crate) fn set_windows_recent_layout(layout: crate::StartRecentLayout) {
     crate::set_opt(crate::Opt::StartRecent, layout as u32);
     if is_open(Kind::Start) && !crate::start_mac() {
+        close_start_letters();
         clamp_start_scroll(size(Kind::Start).0);
         unsafe { invalidate() };
     }
@@ -280,6 +283,7 @@ pub(crate) unsafe fn pinned_page_option_changed() {
     if !is_open(Kind::Start) || crate::start_mac() {
         return;
     }
+    close_start_letters();
     close_pin_group(FH.get(), false);
     cancel_pin_drag(true);
     clamp_start_scroll(size(Kind::Start).0);
