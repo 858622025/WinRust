@@ -195,8 +195,8 @@ pub(crate) fn index_key_for(name: &str, locale: &str) -> IndexKey {
     IndexKey { bucket, rank, sort_key }
 }
 
+#[cfg(test)]
 pub(crate) fn bucket_for(name: &str, locale: &str) -> String { index_key_for(name, locale).bucket }
-pub(crate) fn bucket(name: &str) -> String { bucket_for(name, system_locale()) }
 
 fn compare_for(a: &str, b: &str, locale: &str) -> Ordering {
     let (ka, kb) = (index_key_for(a, locale), index_key_for(b, locale));
