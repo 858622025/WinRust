@@ -101,8 +101,15 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
                     if crate::start_win7() {
                         run_act(a, rc, x);
                     } else {
-                        run_act(a, rc, x);
+                        PIN_DRAG.set(Some(PinDrag { src: PinDragSrc::Top(idx), down: (x, y), cur: (x, y), active: false, dirty: false }));
                     }
+                } else if let Act::PinGroupMember(member) = a {
+                    commit_group_rename(hw);
+                    if let Some(og) = OPEN_PIN_GROUP.get() {
+                        PIN_DRAG.set(Some(PinDrag { src: PinDragSrc::Member { group: og.idx, member }, down: (x, y), cur: (x, y), active: false, dirty: false }));
+                    }
+                } else {
+                    run_act(a, rc, x);
                 }
             } else if k == Kind::Start && GetActiveWindow() == hw && GetFocus().is_null() {
                 // Search is painted by Start itself. No edit control takes focus when the user clicks the field.

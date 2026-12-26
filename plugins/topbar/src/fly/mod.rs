@@ -78,7 +78,6 @@ use std::sync::{
     Condvar, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering::{Acquire, Relaxed, Release}},
 };
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Quick,
@@ -90,7 +89,6 @@ pub enum Kind {
     Menu, // right-click menu of the bar
     Tools, // Win7: the dropdown strip of Search, Task View, Recycle Bin and the gear
 }
-
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
     VolSlide,
