@@ -214,6 +214,12 @@ pub(super) fn rects(k: Kind) -> Vec<(RECT, Act)> {
                         StartNode::SectionHeader { .. } | StartNode::LetterHeader { .. } => {}
                     }
                 }
+                // Fixed rail after nodes: once the row ends are shortened it never overlaps an app row. act_at scans
+                // in reverse, so these explicit targets win at the right edge.
+                for (i, item) in layout.rail.iter().enumerate() {
+                    let rc = r(item.left, item.top, item.right, item.bottom);
+                    if let Some(rc) = clip_to_vp(rc) { nodes_v.push((rc, Act::StartLetter(i))); }
+                }
                 nodes_v
             };
             if !crate::start_win7() {
@@ -277,4 +283,3 @@ pub(super) fn act_at(k: Kind, x: i32, y: i32) -> Option<(RECT, Act)> {
 }
 
 // ---------- open / close ----------
-

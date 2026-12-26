@@ -122,6 +122,8 @@ pub(crate) enum Op {
     Look(u8), Aurora, // WinRust look settings (look.rs) and the Aurora backdrop toggle (glass/back.rs)
     BarOpt(u8), // a %APPDATA% choice of topbar, see topbar_opts
     BarFlag(u8), // a %APPDATA% toggle of topbar, see topbar_opts
+    StartList,
+    StartGroups,
     WinRustAutoUpdate, // turns WinRust's scheduled auto-update on/off
     WinRustNotifyOnly, // switch between silent auto-install and notify-before-install
     PictureScreen, LiveScreen, // which display "Choose a picture…" and the video rows act on

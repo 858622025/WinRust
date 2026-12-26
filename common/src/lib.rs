@@ -54,6 +54,7 @@ pub mod extract;
 pub mod search;
 pub mod settings;
 pub mod shortcuts;
+pub mod startmenu;
 pub mod startup;
 pub mod store;
 pub mod style;

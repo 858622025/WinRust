@@ -1,9 +1,22 @@
 //! Start menu keyboard navigation and app/pin activation.
 
 use super::*;
+use super::grouped::grid_neighbor;
 use super::layout::{pin_tile_rect, start_vp_h};
 use super::rename::{cancel_group_rename};
 use super::layout::{recent_horizontal, visible_pin_count};
+
+/// Starting entry for an arrow press. With nothing chosen yet, Down/Right selects the first item and Up/Left the last.
+/// SEL=0 is only a default-Enter slot, not a prior selection: treating it as one made the first Down jump to item 2.
+pub(super) fn navigation_origin(chosen: bool, selected: usize, total: usize, wp: usize) -> usize {
+    if chosen {
+        selected.min(total - 1)
+    } else if matches!(wp as u16, VK_DOWN | VK_RIGHT) {
+        0
+    } else {
+        total - 1
+    }
+}
 
 pub(in crate::fly) fn move_start_sel(w: i32, wp: usize) -> bool {
     // Win7: single-column linear list — Down/Up/Left/Right all move by one row.
@@ -42,7 +55,8 @@ pub(in crate::fly) fn move_start_sel(w: i32, wp: usize) -> bool {
     if total == 0 {
         return false;
     }
-    let cur = SEL.get().min(total - 1);
+    let was_chosen = CHOSEN.get();
+    let cur = navigation_origin(was_chosen, SEL.get(), total, wp);
     let in_pin = cur < layout.pin_count;
     let is_lr = wp == VK_LEFT as usize || wp == VK_RIGHT as usize;
     let in_recent = !in_pin && cur - layout.pin_count < layout.recent_count;
@@ -50,7 +64,9 @@ pub(in crate::fly) fn move_start_sel(w: i32, wp: usize) -> bool {
     if is_lr && !horizontal_keys {
         return false;
     }
-    let next = if in_recent && is_lr {
+    let next = if !was_chosen {
+        cur
+    } else if in_recent && is_lr {
         recent_horizontal(cur, layout.pin_count, layout.recent_count, wp == VK_RIGHT as usize)
     } else if layout.recent_count > 0 && !is_lr {
         let rects = layout.nodes.iter().filter_map(|n| match *n {
@@ -87,7 +103,9 @@ pub(in crate::fly) fn move_start_sel(w: i32, wp: usize) -> bool {
         }
     } else {
         let ai = cur - layout.pin_count;
-        if layout.all_grid {
+        if layout.all_grid && layout.grouped_grid {
+            grid_neighbor(&layout, cur, wp).unwrap_or(cur)
+        } else if layout.all_grid {
             match wp as u16 {
                 VK_LEFT => cur.saturating_sub(1),
                 VK_RIGHT => (cur + 1).min(total - 1),
@@ -113,6 +131,7 @@ pub(in crate::fly) fn move_start_sel(w: i32, wp: usize) -> bool {
         }
     };
     SEL.set(next);
+    CHOSEN.set(true);
     let bounds = layout.nodes.iter().find_map(|n| match *n {
         StartNode::PinTile { idx, top, bottom, .. } if next < layout.pin_count && idx == next => Some((top, bottom)),
         StartNode::AppRow { idx, top, bottom, .. } if next >= layout.pin_count && idx == next - layout.pin_count => Some((top, bottom)),
@@ -214,4 +233,3 @@ pub(in crate::fly) unsafe fn open_pin_group_at(idx: usize, from: RECT) {
     reset_start_wheel();
     cancel_group_rename(FH.get());
 }
-
