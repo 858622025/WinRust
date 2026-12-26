@@ -128,7 +128,7 @@ pub(super) fn command(id: usize) {
             send(edit(), EM_SETSEL, 0, -1);
         }
         9 => print(),
-        10 => close_tab(),
+        10 => close_tab(CUR.get()),
         11 => {
             send(edit(), EM_UNDO, 0, 0);
         }
@@ -161,6 +161,12 @@ pub(super) fn command(id: usize) {
         }
         _ => {}
     }
+}
+
+pub(super) const WM_CLOSE_TAB: u32 = WM_APP + 23;
+
+fn tab_index(tab: isize) -> Option<usize> {
+    DOCS.with_borrow(|d| d.iter().position(|d| d.tab == tab))
 }
 
 pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -199,14 +205,21 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_SETFOCUS if DOCS.with_borrow(|d| !d.is_empty()) => {
             unsafe { SetFocus(edit()) };
         }
+        WM_COMMAND if lp != 0 && wp & 0xffff == 1 && (wp >> 16) as u32 == EN_CHANGE => {
+            invalidate_place();
+            DOCS.with_borrow_mut(|all| if let Some(d) = all.iter_mut().find(|d| d.edit == lp) { d.text_id = 0; });
+            titles();
+            schedule_save();
+        }
+        // A modal prompt pumps queued messages. Its answer must still apply to the same document.
+        WM_COMMAND | WM_CLOSE_TAB | WM_CLOSE | WM_DROPFILES | WM_PARENTNOTIFY if unsafe { IsWindowEnabled(h) } == 0 => {
+            if msg == WM_DROPFILES {
+                unsafe { DragFinish(wp as HDROP) };
+            }
+        }
         WM_COMMAND if lp != 0 => {
             let (id, code) = (wp & 0xffff, (wp >> 16) as u32);
-            if code == EN_CHANGE && id == 1 {
-                invalidate_place();
-                DOCS.with_borrow_mut(|all| if let Some(d) = all.iter_mut().find(|d| d.edit == lp) { d.text_id = 0; });
-                titles();
-                schedule_save();
-            } else if code == BN_CLICKED && id == 90 {
+            if code == BN_CLICKED && id == 90 {
                 new_tab();
             } else if code == BN_CLICKED && (MENUS..MENUS + 3).contains(&id) {
                 if id == MENUS + 2 {
@@ -214,7 +227,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 }
                 drop_menu(id - MENUS);
             } else if code == BN_CLICKED {
-                if let Some(i) = DOCS.with_borrow(|d| d.iter().position(|d| d.tab == lp)) {
+                if let Some(i) = tab_index(lp) {
                     // the cross at the tab's right end closes it
                     let mut at = POINT { x: 0, y: 0 };
                     unsafe {
@@ -225,12 +238,25 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                     let cross = crate::theme::tab_cross(width, i == CUR.get()); // before it becomes the current one
                     switch(i);
                     if cross && at.x > width - px(30) {
-                        close_tab();
+                        close_tab(i);
                     }
                 }
             }
         }
         WM_COMMAND => command(wp & 0xffff),
+        WM_PARENTNOTIFY if wp as u32 & 0xffff == WM_MBUTTONDOWN => {
+            let (x, y) = crate::draw::point(lp);
+            let hit = unsafe { ChildWindowFromPointEx(h, POINT { x, y }, CWP_SKIPINVISIBLE) } as isize;
+            if tab_index(hit).is_some() {
+                // Let the button finish handling the press before destroying it.
+                unsafe { PostMessageW(h, WM_CLOSE_TAB, hit as usize, 0) };
+            }
+        }
+        WM_CLOSE_TAB => {
+            if let Some(i) = tab_index(wp as isize) {
+                close_tab(i);
+            }
+        }
         WM_COPYDATA => return open_request(h, lp),
         WM_SHOW_ME => winrust_common::fg::force_restore(h),
         WM_SESSION_SYNC => on_session_sync(wp != 0),
