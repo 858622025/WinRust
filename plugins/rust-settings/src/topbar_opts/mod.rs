@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn start_logo_choices_match_persisted_values() {
-        let (labels, _) = choices(28);
+        let (labels, _) = choices(30);
         assert_eq!(labels, vec!["Как в теме", "Windows 10", "Windows 11"]);
         assert_eq!(sections::start_logo_index(0), 0);
         assert_eq!(sections::start_logo_index(1), 1);
