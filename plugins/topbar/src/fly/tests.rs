@@ -727,6 +727,26 @@ mod disconnect_tests {
         NETS.set(prev_nets);
         WIFI.set(prev_wifi);
     }
+
+    #[test]
+    fn wifi_rows_expand_connected_card_when_portal_link_is_shown() {
+        let a = 0x1111_1111_1111_1111_1111_1111_1111_1111u128;
+        let nets = [net("campus", true, a), net("guest", false, a)];
+        let (rows_plain, label_plain, h_plain) = wifi_rows_for(&nets, false);
+        let (rows_portal, label_portal, h_portal) = wifi_rows_for(&nets, true);
+        assert_eq!(rows_plain[0], (64, 124));
+        assert_eq!(rows_portal[0], (64, 148));
+        assert_eq!(label_portal, label_plain.map(|y| y + 24));
+        assert_eq!(h_portal, h_plain + 24);
+        assert_eq!(rows_portal[1].0, rows_plain[1].0 + 24);
+        // The sign-in link sits strictly inside the connected card and clear of the 32 px Disconnect button.
+        let (t, b) = rows_portal[0];
+        let w = 360;
+        let disconnect = r(w - 12 - 108, t + 14, w - 24, t + 46);
+        let portal = r(12 + 44, b - 28, w - 24, b - 4);
+        assert!(portal.top >= t && portal.bottom <= b && portal.left >= 12 && portal.right <= w - 12);
+        assert!(portal.top >= disconnect.bottom);
+    }
 }
 
 #[cfg(test)]
