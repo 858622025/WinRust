@@ -18,7 +18,7 @@ pub(crate) use {explorer::*, journal::*, put::*, search::*, session::*, sid::*, 
 pub(crate) fn out(prog: &str, args: &[&str]) -> Result<String, String> {
     // reg.exe: HKCU means the signed-in user's, not the elevated account's (see session.rs)
     let owned: Vec<String> = if prog == "reg" { i18n::reg::user_args(args) } else { args.iter().map(|a| a.to_string()).collect() };
-    let o = Command::new(winrust_common::launch::system_program(prog)).args(&owned).creation_flags(0x0800_0000).output().map_err(|e| format!("{prog}: {e}"))?;
+    let o = Command::new(winrust_common::launch::system_program(prog)).args(&owned).env("PSModulePath", winrust_common::launch::system_modules()).creation_flags(0x0800_0000).output().map_err(|e| format!("{prog}: {e}"))?;
     if o.status.success() {
         Ok(String::from_utf8_lossy(&o.stdout).into_owned())
     } else {
