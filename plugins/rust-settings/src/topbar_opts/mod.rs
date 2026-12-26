@@ -81,6 +81,7 @@ const FLAGS: &[(usize, &str, bool)] = &[
     (89, "topbar-shot-autocopy.txt", false),
     (98, "topbar-no-bar-hibernate.txt", true),
     (99, "topbar-join-copies.txt", false), // 90..=96 are the Start power buttons, 97 the tiler
+    (100, "topbar-cal-jump.txt", true), // on: the months glide
 ];
 
 fn appdata_dir() -> Option<PathBuf> {
