@@ -155,6 +155,8 @@ fn power_buttons_at_rest_keep_translucent_bar_background() {
 
         for style in [Style::Win11Light, Style::Win11Dark, Style::Normal] {
             set_own_style(OwnStyle::Fixed(style));
+            // The hover drawn for the previous style fades out over time: without this its rest looks like a pill.
+            crate::HV.with_borrow_mut(|m| m.clear());
             let f_glyph = bar_fonts()[2];
             let prev = SelectObject(dc, f_glyph);
             let keys = power_keys();
