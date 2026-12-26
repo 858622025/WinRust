@@ -8,6 +8,7 @@ use winrust_common::{reg, t};
 
 mod address;
 mod context;
+mod last;
 mod multi;
 mod ops;
 mod value;
@@ -174,7 +175,6 @@ pub(super) fn select_value(name: &str) -> bool {
     at.is_some()
 }
 
-
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CREATE => {
@@ -221,7 +221,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_CONTEXTMENU if [tree_h(), list_h()].contains(&(wp as HWND)) => context::open(h, wp as HWND, lp),
         // menu and keys only: a control with the same id (the path field, the details box) sends WM_COMMAND too
         WM_COMMAND if lp == 0 => match wp & 0xffff {
-            1 => elevate(h, "regedit"),
+            1 => last::elevate(h),
             2 => {
                 let item = current().0;
                 let mut c = tree_next(tree_h(), TVGN_CHILD, item);
@@ -283,7 +283,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 }
             }
         }
-        WM_DESTROY => unsafe { PostQuitMessage(0) },
+        WM_DESTROY => {
+            last::keep();
+            unsafe { PostQuitMessage(0) }
+        }
         _ => return unsafe { DefWindowProcW(h, msg, wp, lp) },
     }
     0
@@ -292,6 +295,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 pub fn run() {
     let h = window("wintools-regedit", t!("Редактор реестра", "Registry Editor", ar: "محرر السجل", tw: "登錄編輯程式", uk: "Редактор реєстру", es: "Editor del Registro", fr: "Éditeur du Registre", de: "Registrierungs-Editor", tr: "Kayıt Defteri Düzenleyicisi"), 960, 600, proc, MAIN, 0);
     keep_focus(h);
+    last::open();
     crate::gui::run(h, &[(false, VK_F5, 2), (true, b'F' as u16, 21), (true, b'L' as u16, 24), (true, b'C' as u16, 27), (false, VK_F3, 22), (false, VK_ESCAPE, 23), (false, VK_F2, 19)]);
 }
 
