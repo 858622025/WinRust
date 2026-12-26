@@ -71,61 +71,11 @@ pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
         return dc;
     }
     if win7() {
-        aero_layer(dc, cr);
+        win7::win7_layer(dc, cr);
         return dc;
     }
     super::frosted::frosted_layer(dc, cr, flat);
     dc
-}
-
-/// The Windows 7 style's bar background: Aero glass (a bright upper half with a sharp break to a deeper lower half,
-/// and the hairline facing the windows). The bar is opaque over the desktop; this is the painted look.
-pub(crate) unsafe fn aero_layer(dc: HDC, cr: RECT) {
-    let p = pal();
-    let h = cr.bottom;
-    if vert() {
-        // A vertical bar: the same dark surface, the gradient running left to right, the hairline on the screen side.
-        let w = cr.right;
-        let left = mix(p.bg, 0, 0.12);
-        let right = mix(p.bg, p.text, 0.04);
-        for x in 0..w {
-            let c = if w > 1 { mix(left, right, x as f32 / (w - 1) as f32) } else { right };
-            fill(dc, RECT { left: x, top: 0, right: x + 1, bottom: h }, c, 0);
-        }
-        let left_side = i18n::style::side() == i18n::style::Side::Left;
-        let edge = if left_side { w - 1 } else { 0 };
-        fill(dc, RECT { left: edge, top: 0, right: edge + 1, bottom: h }, mix(p.line, p.text, 0.12), 0);
-        let catch = if left_side { 0 } else { 1 };
-        fill(dc, RECT { left: catch, top: 0, right: catch + 1, bottom: h }, mix(p.bg, p.text, 0.07), 0);
-        return;
-    }
-    // Sakura and Lagoon: the colour runs along the bar from the first glow to the second, with a bright edge to the windows
-    if let Some([a, b, _]) = i18n::style::style().glows() {
-        let step = sc(3).max(1);
-        for x in (0..cr.right).step_by(step as usize) {
-            let t = x as f32 / cr.right.max(1) as f32;
-            fill(dc, RECT { left: x, top: 0, right: x + step, bottom: h }, mix(p.bg, mix(a, b, t), 0.22), 0);
-        }
-        let edge = if at_top() { h - 2 } else { 0 };
-        fill(dc, RECT { left: 0, top: edge, right: cr.right, bottom: edge + 2 }, mix(p.bg, p.accent, 0.75), 0);
-        return;
-    }
-    let half = (h / 2).max(1);
-    for y in 0..h {
-        let c = if y < half {
-            mix(p.bg, p.text, 0.30 - 0.18 * y as f32 / half as f32)
-        } else {
-            let t = (y - half) as f32 / (h - half).max(1) as f32;
-            mix(mix(p.bg, 0, 0.22), mix(p.bg, p.text, 0.06), t * t)
-        };
-        fill(dc, RECT { left: 0, top: y, right: cr.right, bottom: y + 1 }, c, 0);
-    }
-    // the hairline faces the windows
-    let edge = if at_top() { h - 1 } else { 0 };
-    fill(dc, RECT { left: 0, top: edge, right: cr.right, bottom: edge + 1 }, mix(p.line, p.text, 0.10), 0);
-    if !at_top() {
-        fill(dc, RECT { left: 0, top: 1, right: cr.right, bottom: 2 }, mix(p.bg, p.text, 0.07), 0);
-    }
 }
 
 pub(crate) fn bar_fonts_key(scale: f32, ui: &str, icon: &str, icon_size: u8) -> u64 {
