@@ -12,6 +12,7 @@ mod start_gpu;
 mod start_group;
 mod start_rail;
 mod start_tiles;
+mod volume;
 mod wifi;
 
 pub(in crate::fly::draw) use bt::paint_bt;
@@ -21,4 +22,6 @@ pub(in crate::fly::draw) use quick::paint_quick;
 pub(in crate::fly::draw) use start::paint_start;
 pub(in crate::fly::draw) use start_group::paint_open_group;
 pub(in crate::fly::draw) use start_tiles::cached_icon;
+pub(in crate::fly::draw) use volume::paint_volume;
+pub(in crate::fly) use volume::{volume_key_delta, volume_rects, volume_size};
 pub(in crate::fly::draw) use wifi::paint_wifi;

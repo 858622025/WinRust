@@ -150,7 +150,7 @@ pub(in crate::fly) fn start_layout(w: i32) -> StartLayout {
         let mut entries = Vec::with_capacity(app_count.saturating_sub(recent_count));
         for (idx, &ai) in f.iter().enumerate().skip(recent_count) {
             let Some(app) = apps.get(ai) else { continue };
-            if !is_open_folder_child(app, &open_folder) { current = crate::start_index::bucket(&app.name); }
+            if !is_open_folder_child(app, &open_folder) { current = all_list::letter_bucket(&app.name); }
             if current.is_empty() { current = "#".to_string(); }
             entries.push((idx, current.clone()));
         }
@@ -186,7 +186,7 @@ pub(in crate::fly) fn start_layout(w: i32) -> StartLayout {
                 if is_open_folder_child(app, &open_folder) {
                     left = list_row_left(left, indent, true);
                 } else {
-                    let bucket = crate::start_index::bucket(&app.name);
+                    let bucket = all_list::letter_bucket(&app.name);
                     if last_bucket.as_deref() != Some(bucket.as_str()) {
                         nodes.push(StartNode::LetterHeader { label: bucket.clone(), top: y, bottom: y + LETTER_H });
                         sections.push((bucket.clone(), y));
