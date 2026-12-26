@@ -186,9 +186,7 @@ pub(crate) enum Cmd {
     /// Defender's command line tool with these arguments.
     Defender(&'static [&'static str]),
     /// Opens a Windows Security (`windowsdefender://`) page directly.
-    DefenderUri(&'static str),
-    /// Opens Windows Settings' Themes page (its own desktop icon settings link lives there too).
-    ThemesPage,
+    DefenderUri(&'static str), ThemesPage, // Themes: Windows Settings' Themes page
     /// Asks for a folder and scans it.
     ScanFolder,
     /// Takes this file out of quarantine.
