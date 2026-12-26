@@ -271,15 +271,17 @@ mod tests {
                 assert_eq!(selected(), vec![0, 10, 11, 12, 13, 14, 15, 16, 17, 18], "view={view} ctrl+shift keeps prior neighbor");
 
                 // Shift+arrows from 18 -> Shift+Up (10) -> Shift+Right (11) must shrink to 11..=18, not expand to 10..=19.
+                // Small icons are as wide as the system's font makes them: fewer than 8 in a row on some systems.
+                let up = 18 - (0..20).filter(|&i| item_lp(i) >> 16 == item_lp(0) >> 16).count();
                 click(18, false, false);
                 let mut ks = saved_ks;
                 ks[VK_SHIFT as usize] = 0x80;
                 ks[VK_CONTROL as usize] = 0;
                 SetKeyboardState(ks.as_ptr());
                 SendMessageW(list, WM_KEYDOWN, 0x26, 0); // VK_UP -> 10
-                assert_eq!(selected(), (10..=18).collect::<Vec<_>>(), "view={view} shift+up");
+                assert_eq!(selected(), (up..=18).collect::<Vec<_>>(), "view={view} shift+up");
                 SendMessageW(list, WM_KEYDOWN, 0x27, 0); // VK_RIGHT -> 11
-                assert_eq!(selected(), (11..=18).collect::<Vec<_>>(), "view={view} shift+up then shift+right");
+                assert_eq!(selected(), (up + 1..=18).collect::<Vec<_>>(), "view={view} shift+up then shift+right");
 
                 // Scrolled large folder (356 items, 8 cols/row — exact #3058 screenshot): click 354, Shift+click 347 -> 8 items.
                 SendMessageW(list, LVM_SETITEMCOUNT, 356, 0);
