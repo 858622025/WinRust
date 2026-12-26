@@ -8,6 +8,7 @@ mod bt;
 mod cal_keys;
 mod cal_wheel;
 mod calendar;
+mod cal_clock;
 mod quick_time;
 mod tiles;
 pub(crate) mod menus; // the bar's right-click menu; its labels are shown in the settings' Bar menu page too
@@ -66,6 +67,7 @@ use bt::*;
 pub(crate) use radio::brightness_fast; // the island reads it for its readout
 use start_pins_ui::*;
 use calendar::*;
+use cal_clock::*;
 use tiles::*;
 pub(crate) use menus::*;
 use menus::app_menu; // ours, not the bar's of the same name
@@ -77,9 +79,10 @@ use std::sync::{
     atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering::{Acquire, Relaxed, Release}},
 };
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Quick,
+    Volume,
     Wifi,
     Bt,
     Cal,
