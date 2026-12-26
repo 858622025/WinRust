@@ -1,9 +1,9 @@
-use super::{eval::{categories, clean, convert, show, calc}, history, keys::press, num::Num};
+use super::{eval::{categories, clean, convert, calc}, history, keys::press, num::{Num, show}};
 use crate::gui::*;
 use std::cell::{Cell, RefCell};
 use winrust_common::t;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Mode {
     Standard,
     Scientific,
@@ -179,7 +179,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             MAIN_H.set(h as isize);
             let e = ctl(h, "EDIT", "", WS_TABSTOP | (ES_RIGHT | ES_AUTOHSCROLL) as u32, WS_EX_CLIENTEDGE, FIELD);
             send(e, WM_SETFONT, font("Segoe UI", 20) as usize, 1);
-            ctl(h, "LISTBOX", "", WS_VSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32 | WS_HSCROLL, WS_EX_CLIENTEDGE, HISTORY);
+            ctl(h, "LISTBOX", "", WS_TABSTOP | WS_VSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32 | WS_HSCROLL, WS_EX_CLIENTEDGE, HISTORY);
             let b = ctl(h, "EDIT", "", (ES_MULTILINE | ES_READONLY) as u32, 0, BASES);
             send(b, WM_SETFONT, font("Consolas", 11) as usize, 1);
             for (i, k) in BASE.iter().chain(&MEMORY).enumerate() {
@@ -232,11 +232,8 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                     update();
                 }
                 FROM | TO if code == CBN_SELCHANGE => update(),
-                HISTORY if code == LBN_DBLCLK => {
-                    if let Some(r) = history::chosen() {
-                        put(&r);
-                    }
-                }
+                HISTORY if code == LBN_DBLCLK => history::take(),
+                8 if unsafe { GetFocus() } == item(HISTORY) => history::take(),
                 8 => equals(h),
                 9 => put(""),
                 10 => set_mode(h, Mode::Standard),
@@ -261,7 +258,10 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 _ => {}
             }
         }
-        WM_DESTROY => unsafe { PostQuitMessage(0) },
+        WM_DESTROY => {
+            super::last::keep(MODE.get());
+            unsafe { PostQuitMessage(0) };
+        }
         _ => return unsafe { DefWindowProcW(h, msg, wp, lp) },
     }
     0
