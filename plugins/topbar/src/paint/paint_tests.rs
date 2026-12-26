@@ -342,7 +342,8 @@ fn present_recovers_from_silent_opacity_switches_without_calling_layer() {
             let alpha = bar_alpha_of(pct);
             let per_pixel = alpha < 255;
             std::slice::from_raw_parts_mut(bits, 64 * 24).fill(0x0012_3456);
-            let bg = background(bits, 64, 24);
+            let mut bg = Vec::new();
+            background(bits, 64, 24, &mut bg);
             *bits = 0x00EE_F2FF; // simulated drawn icon/text pixel
             assert!(present(w, wdc, dc, bits, &bg, cr, alpha, per_pixel, 0), "pct={pct} present failed");
             assert!(layer_matches(w, per_pixel), "pct={pct} layered mode mismatch");
