@@ -67,8 +67,8 @@ mod tests {
 
     #[test]
     fn shell_names_give_their_folder() {
-        let windows = typed_path("shell:Windows", Path::new(r"C:\"));
-        assert!(windows.as_os_str().eq_ignore_ascii_case(env::var_os("windir").unwrap()), "{windows:?}"); // C:\WINDOWS on some systems
+        let windows = env::var("windir").unwrap(); // the shell and the variable may spell its case differently
+        assert!(typed_path("shell:Windows", Path::new(r"C:\")).to_string_lossy().eq_ignore_ascii_case(&windows));
         assert_eq!(typed_path("shell:ControlPanelFolder", Path::new(r"C:\")), PathBuf::from("shell:ControlPanelFolder"));
     }
 }
