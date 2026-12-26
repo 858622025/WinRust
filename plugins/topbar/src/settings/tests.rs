@@ -237,7 +237,6 @@ fn hide_slide_row_offers_normal_fast_and_off() {
 
 #[test]
 fn start_logo_option_and_choices_stay_consistent() {
-    assert_eq!(Opt::StartLogo as usize, crate::OPTS.len() - 1);
     assert_eq!(crate::OPTS[Opt::StartLogo as usize].1, "topbar-start-icon.txt");
     let page = unsafe { rows(2) };
     let row = page.iter().find(|r| r.label == "Логотип кнопки «Пуск»").expect("start logo picker");

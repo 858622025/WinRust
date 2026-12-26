@@ -1,8 +1,6 @@
 //! topbar flyouts: the month grid and reminders.
 //! (split out of fly.rs; shares its items through `super::*`).
-
 use super::*;
-
 /// January..December in the UI language; Japanese and Chinese name the month by its number (see `month_title`).
 pub(super) fn month_name(m: i32) -> &'static str {
     [
